@@ -331,6 +331,22 @@ async function runReview(
   const combined = `${result.stderr}\n${result.stdout}\n${JSON.stringify(outputJson ?? {})}`
   const failure = classifyFailure(combined, result.code)
   markFailed(recordId, failure)
+  if (failure.startsWith("LLM")) {
+    // LLM 失效：系统级渠道兜底告警
+    try {
+      const { sendSystemNotification } = await import("@/lib/notify")
+      const { getBaseUrl } = await import("@/lib/settings")
+      const base = getBaseUrl()
+      const text = `项目「${project.name}」审核失败：${failure}\n详情: ${base}/reviews/${recordId}`
+      await sendSystemNotification(
+        "LLM 失效告警",
+        `**LLM 失效告警**\n\n${text}`,
+        text,
+      )
+    } catch {
+      console.error("[alert] LLM 失效告警推送失败")
+    }
+  }
 }
 
 function listSessionFiles(localPath: string): { name: string; mtimeMs: number }[] {

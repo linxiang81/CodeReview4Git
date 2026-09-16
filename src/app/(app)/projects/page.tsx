@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import { asc, eq } from "drizzle-orm"
 import { getDb } from "@/db"
-import { llmConfigs, projects } from "@/db/schema"
+import { llmConfigs, notifyChannels, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table"
 import { CreateProjectButton } from "@/components/create-project-button"
 import { ProjectActionButtons } from "@/components/project-action-buttons"
+import { NotifyChannelButton, WebhookRegisterButton } from "@/components/project-notify-channel"
 
 export const dynamic = "force-dynamic"
 
@@ -33,10 +34,22 @@ export default async function ProjectsPage() {
       status: projects.status,
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
+      webhookPlatformId: projects.webhookPlatformId,
     })
     .from(projects)
     .orderBy(asc(projects.id))
     .all()
+  const channelRows = db
+    .select({
+      projectId: notifyChannels.projectId,
+      dingtalkWebhookUrl: notifyChannels.dingtalkWebhookUrl,
+      dingtalkSecretEnc: notifyChannels.dingtalkSecretEnc,
+      feishuWebhookUrl: notifyChannels.feishuWebhookUrl,
+      feishuSecretEnc: notifyChannels.feishuSecretEnc,
+    })
+    .from(notifyChannels)
+    .all()
+  const channelMap = new Map(channelRows.map((c) => [c.projectId, c]))
 
   const isAdmin = me.role === "admin"
   const llmOptions = isAdmin
@@ -107,7 +120,25 @@ export default async function ProjectsPage() {
                 </TableCell>
                 {isAdmin && (
                   <TableCell className="text-right">
-                    <ProjectActionButtons projectId={p.id} />
+                    <div className="flex flex-col items-end gap-1">
+                      <ProjectActionButtons projectId={p.id} />
+                      <div className="flex items-center gap-2">
+                        <NotifyChannelButton
+                          projectId={p.id}
+                          initial={
+                            channelMap.has(p.id)
+                              ? {
+                                  dingtalkUrl: channelMap.get(p.id)!.dingtalkWebhookUrl ?? "",
+                                  feishuUrl: channelMap.get(p.id)!.feishuWebhookUrl ?? "",
+                                  hasDingtalkSecret: !!channelMap.get(p.id)!.dingtalkSecretEnc,
+                                  hasFeishuSecret: !!channelMap.get(p.id)!.feishuSecretEnc,
+                                }
+                              : null
+                          }
+                        />
+                        <WebhookRegisterButton projectId={p.id} />
+                      </div>
+                    </div>
                   </TableCell>
                 )}
               </TableRow>
