@@ -149,13 +149,15 @@ export async function fetchProject(
       if (!creds.sshKeyEnc) return { ok: false, message: "未配置 SSH 私钥" }
       const { keyPath, cleanup } = writeSshKeyTemp(creds.sshKeyEnc)
       try {
+        await runGit(["-C", localPath, "remote", "set-url", "origin", gitUrl], sshEnv(keyPath))
         result = await runGit(["-C", localPath, "fetch", "--prune", "origin"], sshEnv(keyPath))
       } finally {
         cleanup()
       }
     } else {
       const { url } = buildAuthedUrl(gitUrl, creds)
-      result = await runGit(["-C", localPath, "fetch", "--prune", "origin", url])
+      await runGit(["-C", localPath, "remote", "set-url", "origin", url])
+      result = await runGit(["-C", localPath, "fetch", "--prune", "origin"])
     }
     if (result.code !== 0) {
       return { ok: false, message: result.stderr.trim().split("\n").slice(-3).join("\n") }

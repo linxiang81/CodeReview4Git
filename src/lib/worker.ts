@@ -197,6 +197,15 @@ async function runReview(
   const fromRef = record.fromRef
   const toRef = record.toRef
 
+  // 空范围（如平台重发的测试事件 before==after）直接跳过
+  if (fromRef && toRef && fromRef === toRef) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "empty_range", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return
+  }
+
   // push 触发时校验引用存在
   if (record.triggerType === "push" && fromRef && toRef) {
     const check = await runGit(["-C", project.localPath, "cat-file", "-e", `${toRef}^{commit}`])
@@ -289,6 +298,22 @@ async function runReview(
   if (result.code === 0 && outputJson) {
     const commentsCount = countComments(outputJson)
     const sessionUuid = captureSessionUuid(outputJson, project.localPath, beforeSessions)
+    const ocrStatus = typeof outputJson.status === "string" ? outputJson.status : null
+    if (ocrStatus === "skipped") {
+      const msg = typeof outputJson.message === "string" ? outputJson.message : "OCR 跳过"
+      db.update(reviewRecords)
+        .set({
+          status: "skipped",
+          skipReason: `ocr: ${msg.slice(0, 120)}`,
+          commentsCount,
+          ocrSessionUuid: sessionUuid,
+          reportPath: outputPath,
+          finishedAt: nowIso(),
+        })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+      return
+    }
     db.update(reviewRecords)
       .set({
         status: "success",
