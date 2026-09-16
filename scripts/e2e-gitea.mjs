@@ -205,11 +205,12 @@ const settled2 = await waitSettled(pushed2, TIMEOUT_PUSH)
 const mergeReview = settled2.find((r) => r.status === "success")
 check("合并提交推送触发审核", mergeReview != null, settled2.map((r) => `${r.id}:${r.status}`).join(","))
 
-// 场景 3：仅子模块 commit 推送（gitlink-only）
+// 场景 3：仅子模块 commit 推送（gitlink-only：移除 .gitmodules 使提交只含 gitlink）
 const subUrl = `${GITEA_URL}/${GITEA_USER}/clone-test.git`
 try {
   git(workdir, ["submodule", "add", subUrl, "sub-clone"])
-  commit("chore: add submodule")
+  git(workdir, ["rm", "--cached", ".gitmodules"])
+  commit("chore: add submodule gitlink only")
   const before3 = (await fetchRecords(projectId)).map((r) => r.id)
   push("HEAD:main")
   const pushed3 = await waitNewRecord(before3, 60000, giteaHookId)

@@ -2,18 +2,20 @@ import { createServer } from "http"
 import next from "next"
 
 const port = parseInt(process.env.PORT || "3000", 10)
-const dev = process.env.NODE_ENV !== "production"
+// 默认以生产模式运行；如需开发模式热更新，设置 NEXT_DEV=1
+const dev = process.env.NEXT_DEV === "1"
 const app = next({ dev })
 const handle = app.getRequestHandler()
 
 app.prepare().then(() => {
   const server = createServer((req, res) => {
+    // WSL mirrored 网络会静默丢弃空闲 TCP 连接，客户端（Go/Gitea）复用此类连接会
+    // 导致请求挂起直到超时。强制每响应 Connection: close，杜绝空闲连接复用。
+    res.setHeader("Connection", "close")
     handle(req, res)
   })
 
-  // 平台（Gitea/GitLab）的 webhook 客户端会复用空闲连接；
-  // Node 默认 keepAliveTimeout=5s 过短，会造成复用竞态导致投递丢失。
-  server.keepAliveTimeout = 120000
+  server.keepAliveTimeout = 1000
   server.headersTimeout = 125000
 
   server.listen(port, () => {
