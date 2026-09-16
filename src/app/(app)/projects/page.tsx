@@ -15,6 +15,7 @@ import {
 import { CreateProjectButton } from "@/components/create-project-button"
 import { ProjectActionButtons } from "@/components/project-action-buttons"
 import { NotifyChannelButton, WebhookRegisterButton } from "@/components/project-notify-channel"
+import { ManualReviewButton } from "@/components/manual-review-button"
 
 export const dynamic = "force-dynamic"
 
@@ -123,6 +124,7 @@ export default async function ProjectsPage() {
                     <div className="flex flex-col items-end gap-1">
                       <ProjectActionButtons projectId={p.id} />
                       <div className="flex items-center gap-2">
+                        <ManualReviewButton projectId={p.id} />
                         <NotifyChannelButton
                           projectId={p.id}
                           initial={
