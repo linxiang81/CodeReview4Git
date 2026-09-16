@@ -13,6 +13,7 @@ export async function POST(
 ) {
   const { projectId: rawId } = await ctx.params
   const projectId = Number(rawId)
+  console.log(`[webhook] 收到请求 project=${projectId} ${new Date().toISOString()}`)
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) {
@@ -137,6 +138,7 @@ export async function POST(
     })
     .run()
   const recordId = Number(inserted.lastInsertRowid)
+  console.log(`[webhook] 处理完成 project=${projectId} record=${recordId} ${new Date().toISOString()}`)
 
   // 唤醒 worker（若在运行）
   try {
@@ -148,3 +150,4 @@ export async function POST(
 
   return NextResponse.json({ ok: true, recordId }, { status: 202 })
 }
+

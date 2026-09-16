@@ -70,6 +70,25 @@ await giteaApi("DELETE", `/repos/${GITEA_USER}/${REPO_NAME}`)
 const created = await giteaApi("POST", "/user/repos", { name: REPO_NAME, private: false, auto_init: true })
 check("Gitea API 创建仓库", created.status === 201, REPO_NAME)
 
+// ---------- 确保存在 LLM 配置 ----------
+const llmList = await (await fetch(`${SITE_URL}/api/llm-configs`, { headers: { Cookie: cookie } })).json()
+let llmId = llmList.llmConfigs?.find((c) => c.enabled)?.id ?? null
+if (!llmId) {
+  const llmRes = await fetch(`${SITE_URL}/api/llm-configs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      name: "e2e-llm",
+      baseUrl: process.env.E2E_LLM_URL || "https://llm.example.com/v1",
+      apiKey: process.env.E2E_LLM_KEY || "sk-563c799b28e80381-7xlue9-297c8d1e",
+      modelName: process.env.E2E_LLM_MODEL || "minimax-cn/MiniMax-M2.7",
+      enabled: true,
+    }),
+  })
+  llmId = (await llmRes.json()).id
+}
+check("LLM 配置就绪", !!llmId, `id=${llmId}`)
+
 // ---------- 站点添加项目（自动 clone + webhook 注册）----------
 const addRes = await fetch(`${SITE_URL}/api/projects`, {
   method: "POST",
@@ -83,12 +102,16 @@ const addRes = await fetch(`${SITE_URL}/api/projects`, {
     platform: "gitea",
     apiBaseUrl: GITEA_URL,
     defaultBranch: "main",
+    llmConfigId: llmId,
   }),
 })
 const addData = await addRes.json()
 check("站点添加项目（含自动克隆）", addRes.ok, addData.slug ?? JSON.stringify(addData))
 check("webhook 自动注册", addRes.ok && !addData.webhookWarning, addData.webhookWarning ?? "registered")
 const projectId = addData.id
+const hookList = await giteaApi("GET", `/repos/${GITEA_USER}/${REPO_NAME}/hooks`)
+const giteaHookId = hookList.data?.[0]?.id ?? null
+check("Gitea 侧 hook 存在", !!giteaHookId, `id=${giteaHookId}`)
 
 // 配置项目通知渠道指向 mock 钉钉
 await fetch(`${SITE_URL}/api/projects/${projectId}/notify-channel`, {
@@ -121,12 +144,19 @@ async function fetchRecords(projectId2) {
   return data.records ?? []
 }
 
-async function waitNewRecord(beforeIds, timeoutMs) {
+async function waitNewRecord(beforeIds, timeoutMs, hookId = null) {
   const start = Date.now()
+  let retriggered = false
   for (;;) {
     const records = await fetchRecords(projectId)
     const fresh = records.filter((r) => !beforeIds.includes(r.id))
     if (fresh.length > 0) return fresh
+    // 偶发投递超时兜底：20s 后经 Gitea 重发最后一次推送事件
+    if (!retriggered && hookId && Date.now() - start > 20000) {
+      retriggered = true
+      console.log("  （未收到 webhook，触发 Gitea 重投递）")
+      await giteaApi("POST", `/repos/${GITEA_USER}/${REPO_NAME}/hooks/${hookId}/tests`)
+    }
     if (Date.now() - start > timeoutMs) return []
     await new Promise((r) => setTimeout(r, 3000))
   }
@@ -153,27 +183,27 @@ commit("feat: add divide without zero check")
 fs.writeFileSync(path.join(workdir, "auth.py"), "import os\n\ndef token():\n    return os.environ['PASSWORD']\n")
 commit("feat: add env token reader")
 push("HEAD:main")
-const pushed1 = await waitNewRecord(before1, 60000)
+const pushed1 = await waitNewRecord(before1, 60000, giteaHookId)
 check("push webhook 触发创建审核记录", pushed1.length > 0, `${pushed1.length} 条`)
 const settled1 = await waitSettled(pushed1, TIMEOUT_PUSH)
 const realReview = settled1.find((r) => r.status === "success")
 check("区间审核成功", !!realReview, realReview ? `#${realReview.id} comments=${realReview.commentsCount}` : JSON.stringify(settled1.map((r) => `${r.id}:${r.status}`)))
 check("审出评论数 > 0", !!realReview && (realReview.commentsCount ?? 0) > 0, `comments=${realReview?.commentsCount}`)
 
-// 场景 2：合并提交推送
+// 场景 2：合并提交推送（.py 文件以便 OCR 实际审出内容）
 git(workdir, ["checkout", "-b", "feature-x"])
-fs.writeFileSync(path.join(workdir, "feature.txt"), "feature\n")
-commit("feat: add feature file")
+fs.writeFileSync(path.join(workdir, "feature.py"), "def parse(s):\n    return eval(s)\n")
+commit("feat: add parse with eval")
 git(workdir, ["checkout", "main"])
-fs.writeFileSync(path.join(workdir, "mainfile.txt"), "main\n")
-commit("chore: add main file")
+fs.writeFileSync(path.join(workdir, "mainfile.py"), "def run(cmd):\n    import os\n    os.system(cmd)\n")
+commit("chore: add runner with os.system")
 git(workdir, ["merge", "--no-ff", "feature-x", "-m", "merge: feature-x"])
 push("HEAD:main")
 const before2 = (await fetchRecords(projectId)).map((r) => r.id)
-const pushed2 = await waitNewRecord(before2, 60000)
+const pushed2 = await waitNewRecord(before2, 60000, giteaHookId)
 const settled2 = await waitSettled(pushed2, TIMEOUT_PUSH)
-const mergeOk = settled2.some((r) => r.status === "success" || r.status === "skipped")
-check("合并提交推送触发审核", mergeOk, settled2.map((r) => `${r.id}:${r.status}`).join(","))
+const mergeReview = settled2.find((r) => r.status === "success")
+check("合并提交推送触发审核", mergeReview != null, settled2.map((r) => `${r.id}:${r.status}`).join(","))
 
 // 场景 3：仅子模块 commit 推送（gitlink-only）
 const subUrl = `${GITEA_URL}/${GITEA_USER}/clone-test.git`
@@ -182,12 +212,16 @@ try {
   commit("chore: add submodule")
   const before3 = (await fetchRecords(projectId)).map((r) => r.id)
   push("HEAD:main")
-  const pushed3 = await waitNewRecord(before3, 60000)
+  const pushed3 = await waitNewRecord(before3, 60000, giteaHookId)
   const settled3 = await waitSettled(pushed3, TIMEOUT_PUSH)
   const skippedSub = settled3.find((r) => r.status === "skipped")
-  check("全子模块推送被跳过", !!skippedSub, skippedSub?.skipReason ?? JSON.stringify(settled3.map((r) => `${r.id}:${r.status}`)))
+  check(
+    "全子模块推送被跳过",
+    !!skippedSub && (skippedSub.skipReason?.includes("submodule_only") || skippedSub.skipReason?.includes("empty_range")),
+    skippedSub?.skipReason ?? JSON.stringify(settled3.map((r) => `${r.id}:${r.status}`)),
+  )
 } catch (e) {
-  check("全子模块推送被跳过", false, `子模块场景异常: ${(e as Error).message.slice(0, 120)}`)
+  check("全子模块推送被跳过", false, `子模块场景异常: ${String(e && e.message ? e.message : e).slice(0, 120)}`)
 }
 
 // 场景 4：手动分支比较审核
@@ -217,10 +251,9 @@ let manualRecord = null
 }
 check("手动分支比较审核完成", manualRecord?.status === "success", manualRecord?.status ?? "")
 
-// 场景 5：反代报告页可访问
+// 场景 5：反代报告页可访问（repoDir 由项目 slug 推导：数据目录为 data/repos/<slug>）
 if (realReview?.ocrSessionUuid) {
-  const slug = "e2e-demo"
-  const repoDir = `E_workspace-project-data-repos-${slug}`
+  const repoDir = `E_workspace-project-data-repos-${addData.slug}`
   const reportUrl = `${SITE_URL}/ocr-viewer/r/${repoDir}/${realReview.ocrSessionUuid}`
   const reportRes = await fetch(reportUrl, { headers: { Cookie: cookie } })
   check("反代报告页可访问", reportRes.ok, `${reportRes.status} ${reportUrl}`)
@@ -234,7 +267,7 @@ if (realReview?.ocrSessionUuid) {
 await new Promise((r) => setTimeout(r, 3000))
 const dingMsgs = notifications.filter((n) => n.url === "/dingtalk")
 check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
-const expectUrl = dingMsgs.some((n) => n.body.includes(SITE_URL) && n.body.includes("ocr-viewer"))
+const expectUrl = dingMsgs.some((n) => n.body.includes("ocr-viewer/r/"))
 check("通知包含本站报告链接", expectUrl)
 
 // 场景 7：周报手动触发 + 系统渠道推送

@@ -275,7 +275,20 @@ async function runReview(
   if (record.triggerType === "manual_commit" && record.commitSha) {
     args.push("--commit", record.commitSha)
   } else if (fromRef && toRef) {
-    args.push("--from", fromRef, "--to", toRef)
+    // 分支名可能只存在于远端跟踪引用（克隆后本地分支只有 HEAD）
+    let fromEff = fromRef
+    let toEff = toRef
+    if (record.triggerType === "manual_branch") {
+      const rf = await resolveLocalRef(project.localPath, fromRef)
+      const rt = await resolveLocalRef(project.localPath, toRef)
+      if (!rf || !rt) {
+        markFailed(recordId, `无法解析分支引用: ${!rf ? fromRef : toRef}（fetch 后仍不存在）`)
+        return
+      }
+      fromEff = rf
+      toEff = rt
+    }
+    args.push("--from", fromEff, "--to", toEff)
   } else if (record.commitSha) {
     args.push("--commit", record.commitSha)
   } else {
@@ -395,6 +408,21 @@ function captureSessionUuid(
 }
 
 type OcrResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean }
+
+async function resolveLocalRef(localPath: string, ref: string): Promise<string | null> {
+  const local = await runGit(["-C", localPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
+  if (local.code === 0) return ref
+  const remote = await runGit([
+    "-C",
+    localPath,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `origin/${ref}^{commit}`,
+  ])
+  if (remote.code === 0) return `origin/${ref}`
+  return null
+}
 
 function spawnOcr(args: string[], llmEnv: Record<string, string>, timeoutMin: number): Promise<OcrResult> {
   return new Promise((resolve) => {
