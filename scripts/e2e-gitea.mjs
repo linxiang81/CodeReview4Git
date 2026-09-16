@@ -1,0 +1,265 @@
+// Gitea E2E 全链路自测脚本
+// 前置：站点运行于 SITE_URL（默认 http://localhost:3000），Gitea 运行于 GITEA_URL，OCR viewer 可由站点自动拉起
+// 用法：node scripts/e2e-gitea.mjs [--keep]
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import http from "node:http"
+import os from "node:os"
+
+const GITEA_URL = process.env.GITEA_URL || "http://localhost:3033"
+const GITEA_TOKEN = process.env.GITEA_TOKEN || "REDACTED"
+const GITEA_USER = process.env.GITEA_USER || "apptest"
+const SITE_URL = process.env.SITE_URL || "http://localhost:3000"
+const SITE_ADMIN = process.env.SITE_ADMIN || "admin"
+const SITE_PASS = process.env.SITE_PASS || "REDACTED"
+const REPO_NAME = process.env.E2E_REPO || "e2e-demo"
+const KEEP = process.argv.includes("--keep")
+const TIMEOUT_PUSH = 6 * 60 * 1000
+
+const results = []
+function check(name, ok, detail = "") {
+  results.push({ name, ok, detail })
+  console.log(`${ok ? "✓" : "✗"} ${name}${detail ? ` — ${detail}` : ""}`)
+}
+
+async function giteaApi(method, p, body) {
+  const res = await fetch(`${GITEA_URL}/api/v1${p}`, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: `token ${GITEA_TOKEN}` },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const text = await res.text()
+  return { status: res.status, data: text ? JSON.parse(text) : null }
+}
+
+function git(cwd, args) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  })
+}
+
+// ---------- mock 通知服务器 ----------
+const notifications = []
+const mockServer = http.createServer((req, res) => {
+  let body = ""
+  req.on("data", (d) => (body += d))
+  req.on("end", () => {
+    notifications.push({ url: req.url, body })
+    res.writeHead(200, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({ errcode: 0, code: 0 }))
+  })
+})
+await new Promise((r) => mockServer.listen(9899, "127.0.0.1", r))
+
+// ---------- 登录站点 ----------
+const loginRes = await fetch(`${SITE_URL}/api/auth/login`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ username: SITE_ADMIN, password: SITE_PASS }),
+})
+const setCookie = loginRes.headers.get("set-cookie")
+check("站点登录", loginRes.ok && !!setCookie)
+if (!setCookie) process.exit(1)
+const cookie = setCookie.split(";")[0]
+
+// ---------- 创建 Gitea 仓库 ----------
+await giteaApi("DELETE", `/repos/${GITEA_USER}/${REPO_NAME}`)
+const created = await giteaApi("POST", "/user/repos", { name: REPO_NAME, private: false, auto_init: true })
+check("Gitea API 创建仓库", created.status === 201, REPO_NAME)
+
+// ---------- 站点添加项目（自动 clone + webhook 注册）----------
+const addRes = await fetch(`${SITE_URL}/api/projects`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({
+    name: REPO_NAME,
+    gitUrl: `${GITEA_URL}/${GITEA_USER}/${REPO_NAME}.git`,
+    authType: "https",
+    username: GITEA_USER,
+    password: GITEA_TOKEN,
+    platform: "gitea",
+    apiBaseUrl: GITEA_URL,
+    defaultBranch: "main",
+  }),
+})
+const addData = await addRes.json()
+check("站点添加项目（含自动克隆）", addRes.ok, addData.slug ?? JSON.stringify(addData))
+check("webhook 自动注册", addRes.ok && !addData.webhookWarning, addData.webhookWarning ?? "registered")
+const projectId = addData.id
+
+// 配置项目通知渠道指向 mock 钉钉
+await fetch(`${SITE_URL}/api/projects/${projectId}/notify-channel`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({ dingtalkWebhookUrl: "http://127.0.0.1:9899/dingtalk" }),
+})
+
+// ---------- 本地推送场景 ----------
+const workdir = path.join(os.tmpdir(), `cr4g-e2e-${Date.now()}`)
+fs.mkdirSync(workdir, { recursive: true })
+const host = GITEA_URL.replace(/^https?:\/\//, "")
+const authedUrl = `http://${GITEA_USER}:${GITEA_TOKEN}@${host}/${GITEA_USER}/${REPO_NAME}.git`
+git(workdir, ["clone", authedUrl, "."])
+git(workdir, ["config", "user.name", "E2E Tester"])
+git(workdir, ["config", "user.email", "e2e@test.local"])
+function commit(msg) {
+  git(workdir, ["add", "-A"])
+  git(workdir, ["commit", "--allow-empty", "-m", msg])
+}
+function push(ref) {
+  git(workdir, ["push", "origin", ref])
+}
+
+async function fetchRecords(projectId2) {
+  const res = await fetch(`${SITE_URL}/api/reviews?projectId=${projectId2}`, {
+    headers: { Cookie: cookie },
+  })
+  const data = await res.json()
+  return data.records ?? []
+}
+
+async function waitNewRecord(beforeIds, timeoutMs) {
+  const start = Date.now()
+  for (;;) {
+    const records = await fetchRecords(projectId)
+    const fresh = records.filter((r) => !beforeIds.includes(r.id))
+    if (fresh.length > 0) return fresh
+    if (Date.now() - start > timeoutMs) return []
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+}
+
+async function waitSettled(records, timeoutMs) {
+  const ids = records.map((r) => r.id)
+  const start = Date.now()
+  for (;;) {
+    const all = await fetchRecords(projectId)
+    const mine = all.filter((r) => ids.includes(r.id))
+    const settled = mine.filter((r) => ["success", "failed", "skipped"].includes(r.status))
+    if (settled.length === ids.length) return mine
+    if (Date.now() - start > timeoutMs) return mine
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+}
+
+const before1 = (await fetchRecords(projectId)).map((r) => r.id)
+
+// 场景 1：普通提交（代码中埋入可审出的问题）
+fs.writeFileSync(path.join(workdir, "calc.py"), "def divide(a, b):\n    return a / b\n")
+commit("feat: add divide without zero check")
+fs.writeFileSync(path.join(workdir, "auth.py"), "import os\n\ndef token():\n    return os.environ['PASSWORD']\n")
+commit("feat: add env token reader")
+push("HEAD:main")
+const pushed1 = await waitNewRecord(before1, 60000)
+check("push webhook 触发创建审核记录", pushed1.length > 0, `${pushed1.length} 条`)
+const settled1 = await waitSettled(pushed1, TIMEOUT_PUSH)
+const realReview = settled1.find((r) => r.status === "success")
+check("区间审核成功", !!realReview, realReview ? `#${realReview.id} comments=${realReview.commentsCount}` : JSON.stringify(settled1.map((r) => `${r.id}:${r.status}`)))
+check("审出评论数 > 0", !!realReview && (realReview.commentsCount ?? 0) > 0, `comments=${realReview?.commentsCount}`)
+
+// 场景 2：合并提交推送
+git(workdir, ["checkout", "-b", "feature-x"])
+fs.writeFileSync(path.join(workdir, "feature.txt"), "feature\n")
+commit("feat: add feature file")
+git(workdir, ["checkout", "main"])
+fs.writeFileSync(path.join(workdir, "mainfile.txt"), "main\n")
+commit("chore: add main file")
+git(workdir, ["merge", "--no-ff", "feature-x", "-m", "merge: feature-x"])
+push("HEAD:main")
+const before2 = (await fetchRecords(projectId)).map((r) => r.id)
+const pushed2 = await waitNewRecord(before2, 60000)
+const settled2 = await waitSettled(pushed2, TIMEOUT_PUSH)
+const mergeOk = settled2.some((r) => r.status === "success" || r.status === "skipped")
+check("合并提交推送触发审核", mergeOk, settled2.map((r) => `${r.id}:${r.status}`).join(","))
+
+// 场景 3：仅子模块 commit 推送（gitlink-only）
+const subUrl = `${GITEA_URL}/${GITEA_USER}/clone-test.git`
+try {
+  git(workdir, ["submodule", "add", subUrl, "sub-clone"])
+  commit("chore: add submodule")
+  const before3 = (await fetchRecords(projectId)).map((r) => r.id)
+  push("HEAD:main")
+  const pushed3 = await waitNewRecord(before3, 60000)
+  const settled3 = await waitSettled(pushed3, TIMEOUT_PUSH)
+  const skippedSub = settled3.find((r) => r.status === "skipped")
+  check("全子模块推送被跳过", !!skippedSub, skippedSub?.skipReason ?? JSON.stringify(settled3.map((r) => `${r.id}:${r.status}`)))
+} catch (e) {
+  check("全子模块推送被跳过", false, `子模块场景异常: ${(e as Error).message.slice(0, 120)}`)
+}
+
+// 场景 4：手动分支比较审核
+git(workdir, ["checkout", "-b", "feature-y"])
+fs.writeFileSync(path.join(workdir, "y.txt"), "y\n")
+commit("feat: add y")
+push("HEAD:feature-y")
+const branchRes = await fetch(`${SITE_URL}/api/projects/${projectId}/reviews`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({ mode: "branch", fromBranch: "main", toBranch: "feature-y" }),
+})
+const branchData = await branchRes.json()
+check("手动分支比较入队", branchRes.status === 202, `record=${branchData.recordId}`)
+const manualId = branchData.recordId
+let manualRecord = null
+{
+  const start = Date.now()
+  for (;;) {
+    const res = await fetch(`${SITE_URL}/api/reviews/${manualId}`, { headers: { Cookie: cookie } })
+    const data = await res.json()
+    manualRecord = data.record
+    if (!manualRecord || ["success", "failed", "skipped"].includes(manualRecord.status)) break
+    if (Date.now() - start > TIMEOUT_PUSH) break
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+}
+check("手动分支比较审核完成", manualRecord?.status === "success", manualRecord?.status ?? "")
+
+// 场景 5：反代报告页可访问
+if (realReview?.ocrSessionUuid) {
+  const slug = "e2e-demo"
+  const repoDir = `E_workspace-project-data-repos-${slug}`
+  const reportUrl = `${SITE_URL}/ocr-viewer/r/${repoDir}/${realReview.ocrSessionUuid}`
+  const reportRes = await fetch(reportUrl, { headers: { Cookie: cookie } })
+  check("反代报告页可访问", reportRes.ok, `${reportRes.status} ${reportUrl}`)
+  const noAuthRes = await fetch(reportUrl, { redirect: "manual" })
+  check("未登录访问报告被拦截", noAuthRes.status === 307 || noAuthRes.status === 401, String(noAuthRes.status))
+} else {
+  check("反代报告页可访问", false, "无 sessionUUID")
+}
+
+// 场景 6：通知消息（mock 钉钉）链接正确
+await new Promise((r) => setTimeout(r, 3000))
+const dingMsgs = notifications.filter((n) => n.url === "/dingtalk")
+check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
+const expectUrl = dingMsgs.some((n) => n.body.includes(SITE_URL) && n.body.includes("ocr-viewer"))
+check("通知包含本站报告链接", expectUrl)
+
+// 场景 7：周报手动触发 + 系统渠道推送
+await fetch(`${SITE_URL}/api/settings`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({ systemDingtalkUrl: "http://127.0.0.1:9899/system-ding" }),
+})
+const weeklyRes = await fetch(`${SITE_URL}/api/weekly/generate`, { method: "POST", headers: { Cookie: cookie } })
+check("周报手动生成", weeklyRes.ok)
+const weeklyData = await weeklyRes.json()
+check("周报包含成员统计", weeklyData.report?.authors?.length >= 0 && !!weeklyData.report?.label)
+await new Promise((r) => setTimeout(r, 2000))
+const sysMsgs = notifications.filter((n) => n.url === "/system-ding")
+check("周报推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
+
+// 清理
+mockServer.close()
+if (!KEEP) {
+  try {
+    fs.rmSync(workdir, { recursive: true, force: true })
+  } catch {}
+  console.log(`（站点项目 #${projectId} 与仓库 ${REPO_NAME} 保留，可在站点删除验证清理流程）`)
+}
+
+const failed = results.filter((r) => !r.ok)
+console.log(`\n===== E2E 结果: ${results.length - failed.length}/${results.length} 通过 =====`)
+process.exit(failed.length > 0 ? 1 : 0)
