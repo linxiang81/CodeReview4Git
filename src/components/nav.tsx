@@ -22,7 +22,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/projects", label: "项目管理", icon: FolderGit2 },
   { href: "/reviews", label: "审核记录", icon: ClipboardList },
   { href: "/weekly", label: "周报", icon: CalendarRange },
-  { href: "/settings", label: "系统设置", icon: Settings, adminOnly: true },
+  { href: "/llm-configs", label: "LLM 配置", icon: Settings, adminOnly: true },
   { href: "/users", label: "用户管理", icon: Users, adminOnly: true },
 ]
 
