@@ -1,0 +1,21 @@
+# 数据目录：克隆仓库、原始审核输出、SQLite 库，绝不入库
+/data/
+
+# 依赖与构建产物
+node_modules/
+.next/
+out/
+build/
+
+# 环境与密钥
+.env
+.env.local
+.env.*.local
+
+# 日志
+*.log
+npm-debug.log*
+
+# 系统文件
+.DS_Store
+Thumbs.db
