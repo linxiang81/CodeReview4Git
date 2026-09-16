@@ -40,6 +40,14 @@ function verifyHmacHex(body: string, secret: string, signature: string): boolean
   return a.length === b.length && cryptoTimingSafeEqual(a, b)
 }
 
+function cryptoHmacHex(body: string, secret: string): string {
+  return crypto.createHmac("sha256", secret).update(body).digest("hex")
+}
+
+function cryptoTimingSafeEqual(a: Buffer, b: Buffer): boolean {
+  return crypto.timingSafeEqual(a, b)
+}
+
 export function verifySignature(
   platform: string,
   body: string,

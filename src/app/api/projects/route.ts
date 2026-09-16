@@ -104,5 +104,16 @@ export async function POST(request: Request) {
     db.delete(projects).where(eq(projects.id, projectId)).run()
     return NextResponse.json({ error: `克隆失败: ${clone.message}` }, { status: 400 })
   }
-  return NextResponse.json({ ok: true, id: projectId, slug })
+
+  let webhookWarning: string | null = null
+  try {
+    const { syncWebhookForProject } = await import("@/lib/platforms")
+    const hookResult = await syncWebhookForProject(projectId)
+    if (!hookResult.ok) {
+      webhookWarning = `webhook 自动注册失败（可手动配置）: ${hookResult.message}`
+    }
+  } catch (e) {
+    webhookWarning = `webhook 自动注册异常: ${(e as Error).message}`
+  }
+  return NextResponse.json({ ok: true, id: projectId, slug, webhookWarning })
 }

@@ -22,7 +22,7 @@ export async function POST(
     return NextResponse.json({ error: "项目已停用" }, { status: 403 })
   }
   const tokenFromUrl = new URL(request.url).searchParams.get("secret")
-  const providedSecret = tokenFromUrl ?? secretToken ?? ""
+  const providedSecret = tokenFromUrl ?? ""
   if (!project.webhookSecret || providedSecret !== project.webhookSecret) {
     return NextResponse.json({ error: "secret 不匹配" }, { status: 403 })
   }

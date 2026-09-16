@@ -73,6 +73,16 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
 
+  // 注销平台 webhook（尽力而为）
+  let hookWarning: string | null = null
+  try {
+    const { unregisterWebhook } = await import("@/lib/platforms")
+    const r = await unregisterWebhook(project)
+    if (!r.ok) hookWarning = r.message
+  } catch (e) {
+    hookWarning = (e as Error).message
+  }
+
   db.delete(reviewRecords).where(eq(reviewRecords.projectId, projectId)).run()
   db.delete(pushEvents).where(eq(pushEvents.projectId, projectId)).run()
   db.delete(notifyChannels).where(eq(notifyChannels.projectId, projectId)).run()
@@ -88,7 +98,7 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
       })
     }
   }
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, hookWarning })
 }
 
 export async function POST(request: Request, ctx: RouteContext<"/api/projects/[id]">) {

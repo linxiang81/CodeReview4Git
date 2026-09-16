@@ -1,0 +1,411 @@
+import { spawn } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import os from "node:os"
+import { eq } from "drizzle-orm"
+import { getDb } from "@/db"
+import { llmConfigs, projects, reviewRecords } from "@/db/schema"
+import { nowIso } from "@/lib/auth"
+import { decryptSecret } from "@/lib/crypto"
+import { runGit, fetchProject } from "@/lib/git"
+import { getReviewsDir } from "@/lib/data-dir"
+import { pathToRepoDir } from "@/lib/slug"
+import { getReviewTimeoutMinutes } from "@/lib/settings"
+
+type RepoLock = {
+  queue: Promise<void>
+}
+
+const globalState = globalThis as typeof globalThis & {
+  __cr4g_worker?: { running: boolean; wake?: () => void }
+  __cr4g_repoLocks?: Map<number, RepoLock>
+}
+
+function repoLocks(): Map<number, RepoLock> {
+  if (!globalState.__cr4g_repoLocks) globalState.__cr4g_repoLocks = new Map()
+  return globalState.__cr4g_repoLocks
+}
+
+export function withRepoLock<T>(projectId: number, fn: () => Promise<T>): Promise<T> {
+  const locks = repoLocks()
+  let lock = locks.get(projectId)
+  if (!lock) {
+    lock = { queue: Promise.resolve() }
+    locks.set(projectId, lock)
+  }
+  const result = lock.queue.then(fn)
+  lock.queue = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
+
+export function startWorker() {
+  if (!globalState.__cr4g_worker) {
+    globalState.__cr4g_worker = { running: false }
+  }
+  const state = globalState.__cr4g_worker
+  if (!state.running) {
+    state.running = true
+    recoverInterrupted()
+    void loop()
+  }
+}
+
+export function notifyWorker() {
+  globalState.__cr4g_worker?.wake?.()
+}
+
+function recoverInterrupted() {
+  const db = getDb()
+  const interrupted = db
+    .select({ id: reviewRecords.id })
+    .from(reviewRecords)
+    .where(eq(reviewRecords.status, "running"))
+    .all()
+  for (const r of interrupted) {
+    db.update(reviewRecords)
+      .set({
+        status: "failed",
+        errorMessage: "服务重启导致审核中断，可重试",
+        finishedAt: nowIso(),
+      })
+      .where(eq(reviewRecords.id, r.id))
+      .run()
+  }
+}
+
+async function loop() {
+  const state = globalState.__cr4g_worker!
+  for (;;) {
+    const record = takeNextQueued()
+    if (record) {
+      try {
+        await processRecord(record.id)
+      } catch (e) {
+        markFailed(record.id, `worker 异常: ${(e as Error).message}`)
+      }
+      continue
+    }
+    await waitForWake(state, 5000)
+  }
+}
+
+function waitForWake(state: { wake?: () => void }, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true
+        state.wake = undefined
+        resolve()
+      }
+    }, ms)
+    state.wake = () => {
+      if (!done) {
+        done = true
+        clearTimeout(timer)
+        state.wake = undefined
+        resolve()
+      }
+    }
+  })
+}
+
+function takeNextQueued(): { id: number } | null {
+  const db = getDb()
+  const row = db
+    .select({ id: reviewRecords.id })
+    .from(reviewRecords)
+    .where(eq(reviewRecords.status, "queued"))
+    .orderBy(reviewRecords.id)
+    .get()
+  return row ?? null
+}
+
+function markFailed(recordId: number, message: string) {
+  const db = getDb()
+  db.update(reviewRecords)
+    .set({ status: "failed", errorMessage: message, finishedAt: nowIso() })
+    .where(eq(reviewRecords.id, recordId))
+    .run()
+}
+
+async function processRecord(recordId: number) {
+  const db = getDb()
+  const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
+  if (!record) return
+  const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
+  if (!project) {
+    markFailed(recordId, "关联项目不存在")
+    return
+  }
+  const dbNow = db
+  dbNow.update(reviewRecords)
+    .set({ status: "running", startedAt: nowIso() })
+    .where(eq(reviewRecords.id, recordId))
+    .run()
+
+  try {
+    await withRepoLock(project.id, async () => {
+      await runReview(recordId, record, project)
+    })
+  } catch (e) {
+    markFailed(recordId, `审核执行失败: ${(e as Error).message}`)
+    return
+  }
+
+  await notifyIfDone(recordId)
+}
+
+async function notifyIfDone(recordId: number) {
+  try {
+    const { sendReviewNotification } = await import("@/lib/notify")
+    await sendReviewNotification(recordId)
+  } catch {
+    // 通知失败仅记日志，不影响审核结果
+    console.error(`[notify] 记录 ${recordId} 通知发送失败`)
+  }
+}
+
+async function runReview(
+  recordId: number,
+  record: typeof reviewRecords.$inferSelect,
+  project: typeof projects.$inferSelect,
+) {
+  const db = getDb()
+
+  if (!project.localPath || !fs.existsSync(path.join(project.localPath, ".git"))) {
+    markFailed(recordId, "本地仓库不存在，请先克隆项目")
+    return
+  }
+
+  // fetch 更新对象
+  const creds = {
+    authType: project.authType,
+    usernameEnc: project.usernameEnc,
+    passwordEnc: project.passwordEnc,
+    sshKeyEnc: project.sshKeyEnc,
+  }
+  const fetched = await fetchProject(project.gitUrl, creds, project.localPath)
+  if (!fetched.ok) {
+    markFailed(recordId, `git fetch 失败: ${fetched.message}`)
+    return
+  }
+
+  const fromRef = record.fromRef
+  const toRef = record.toRef
+
+  // push 触发时校验引用存在
+  if (record.triggerType === "push" && fromRef && toRef) {
+    const check = await runGit(["-C", project.localPath, "cat-file", "-e", `${toRef}^{commit}`])
+    if (check.code !== 0) {
+      markFailed(recordId, `目标提交 ${toRef?.slice(0, 8)} 不存在于本地仓库`)
+      return
+    }
+  }
+
+  // 全子模块提交判定（gitlink-only → 跳过）
+  if (fromRef && toRef && record.triggerType === "push") {
+    const diff = await runGit(["-C", project.localPath, "diff", "--raw", fromRef, toRef])
+    if (diff.code === 0) {
+      const lines = diff.stdout.split("\n").filter((l) => l.trim().length > 0)
+      if (lines.length > 0 && lines.every((l) => l.split("\t")[0].includes("160000"))) {
+        db.update(reviewRecords)
+          .set({ status: "skipped", skipReason: "submodule_only", finishedAt: nowIso() })
+          .where(eq(reviewRecords.id, recordId))
+          .run()
+        return
+      }
+    }
+  }
+
+  // LLM 配置
+  let llmEnv: Record<string, string> = {}
+  if (project.llmConfigId) {
+    const llm = db.select().from(llmConfigs).where(eq(llmConfigs.id, project.llmConfigId)).get()
+    if (llm) {
+      if (!llm.enabled) {
+        markFailed(recordId, `项目所选 LLM 配置「${llm.name}」已停用`)
+        return
+      }
+      llmEnv = {
+        OCR_LLM_URL: llm.baseUrl,
+        OCR_LLM_TOKEN: decryptSecret(llm.apiKeyEnc),
+        OCR_LLM_MODEL: llm.modelName,
+      }
+    } else {
+      markFailed(recordId, "项目所选 LLM 配置不存在")
+      return
+    }
+  } else {
+    markFailed(recordId, "项目未配置审核用 LLM")
+    return
+  }
+
+  const reviewsDir = getReviewsDir()
+  const outputPath = path.join(reviewsDir, `${recordId}.json`)
+  const timeoutMin = getReviewTimeoutMinutes()
+
+  const args = [
+    "review",
+    "--audience",
+    "agent",
+    "--repo",
+    project.localPath,
+    "--format",
+    "json",
+    "--output",
+    outputPath,
+    "--timeout",
+    String(timeoutMin),
+    "--concurrency",
+    "4",
+  ]
+  if (record.triggerType === "manual_commit" && record.commitSha) {
+    args.push("--commit", record.commitSha)
+  } else if (fromRef && toRef) {
+    args.push("--from", fromRef, "--to", toRef)
+  } else if (record.commitSha) {
+    args.push("--commit", record.commitSha)
+  } else {
+    markFailed(recordId, "缺少审核范围（from/to 或 commit）")
+    return
+  }
+
+  const beforeSessions = listSessionFiles(project.localPath)
+  const startedAt = Date.now()
+  const result = await spawnOcr(args, llmEnv, timeoutMin)
+  const elapsed = Date.now() - startedAt
+
+  if (result.timedOut) {
+    markFailed(recordId, `审核超时（>${timeoutMin} 分钟），进程已终止`)
+    return
+  }
+
+  const outputJson = readJsonSafe(outputPath)
+
+  if (result.code === 0 && outputJson) {
+    const commentsCount = countComments(outputJson)
+    const sessionUuid = captureSessionUuid(outputJson, project.localPath, beforeSessions)
+    db.update(reviewRecords)
+      .set({
+        status: "success",
+        commentsCount,
+        ocrSessionUuid: sessionUuid,
+        reportPath: outputPath,
+        finishedAt: nowIso(),
+      })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return
+  }
+
+  // 失败分类
+  const combined = `${result.stderr}\n${result.stdout}\n${JSON.stringify(outputJson ?? {})}`
+  const failure = classifyFailure(combined, result.code)
+  markFailed(recordId, failure)
+}
+
+function listSessionFiles(localPath: string): { name: string; mtimeMs: number }[] {
+  try {
+    const dir = path.join(os.homedir(), ".opencodereview", "sessions", pathToRepoDir(localPath))
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .map((name) => ({ name, mtimeMs: fs.statSync(path.join(dir, name)).mtimeMs }))
+  } catch {
+    return []
+  }
+}
+
+function readJsonSafe(p: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+function countComments(output: Record<string, unknown>): number {
+  const summary = output.summary as Record<string, unknown> | undefined
+  if (summary && typeof summary.comments === "number") return summary.comments
+  const comments = output.comments
+  if (Array.isArray(comments)) return comments.length
+  return 0
+}
+
+function captureSessionUuid(
+  output: Record<string, unknown>,
+  localPath: string,
+  before: { name: string; mtimeMs: number }[],
+): string | null {
+  const sid = output.session_id
+  if (typeof sid === "string" && sid.length > 0) return sid
+  // 兜底：扫描 sessions 目录新增/最新的 .jsonl
+  const after = listSessionFiles(localPath)
+  const beforeNames = new Set(before.map((b) => b.name))
+  const fresh = after.filter((a) => !beforeNames.has(a.name))
+  const pool = fresh.length > 0 ? fresh : after
+  if (pool.length === 0) return null
+  pool.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return pool[0].name.replace(/\.jsonl$/, "")
+}
+
+type OcrResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean }
+
+function spawnOcr(args: string[], llmEnv: Record<string, string>, timeoutMin: number): Promise<OcrResult> {
+  return new Promise((resolve) => {
+    const child = spawn("ocr", args, {
+      shell: process.platform === "win32",
+      env: { ...process.env, ...llmEnv },
+      windowsHide: true,
+    })
+    let stdout = ""
+    let stderr = ""
+    let timedOut = false
+    const timer = setTimeout(
+      () => {
+        timedOut = true
+        child.kill("SIGKILL")
+      },
+      (timeoutMin + 5) * 60 * 1000,
+    )
+    child.stdout.on("data", (d) => (stdout += String(d)))
+    child.stderr.on("data", (d) => (stderr += String(d)))
+    child.on("error", (e) => {
+      clearTimeout(timer)
+      resolve({ code: -1, stdout, stderr: `${stderr}\n${e.message}`, timedOut })
+    })
+    child.on("close", (code) => {
+      clearTimeout(timer)
+      resolve({ code, stdout, stderr, timedOut })
+    })
+  })
+}
+
+export function classifyFailure(combined: string, exitCode: number | null): string {
+  const text = combined.toLowerCase()
+  if (/(401|403|unauthorized|forbidden|invalid api key|incorrect api key|authentication)/.test(text)) {
+    return `LLM 认证失败（退出码 ${exitCode}），请检查 LLM 配置`
+  }
+  if (/(rate.?limit|429|quota)/.test(text)) {
+    return `LLM 限流/配额不足（退出码 ${exitCode}）`
+  }
+  if (/(econnrefused|enotfound|etimedout|connection error|fetch failed|getaddrinfo)/.test(text)) {
+    return `LLM 连接失败（退出码 ${exitCode}），请检查 LLM 地址与网络`
+  }
+  if (/(max.?tokens|token limit|context length)/.test(text)) {
+    return `超出 LLM token 上限（退出码 ${exitCode}）`
+  }
+  if (/(not a git repository|fatal:)/.test(text)) {
+    return `git/仓库错误（退出码 ${exitCode}）: ${firstLine(combined)}`
+  }
+  return `审核失败（退出码 ${exitCode}）: ${firstLine(combined)}`
+}
+
+function firstLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).filter(Boolean)[0]
+  return (line ?? "无输出").slice(0, 200)
+}
