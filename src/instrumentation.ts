@@ -6,6 +6,8 @@ export async function register() {
   ensureAdminUser()
   const { startWorker } = await import("@/lib/worker")
   startWorker()
+  const { startViewerIfPossible } = await import("@/lib/ocr-viewer")
+  void startViewerIfPossible()
   const { startCron } = await import("@/lib/cron")
   startCron()
 }
