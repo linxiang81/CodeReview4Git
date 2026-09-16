@@ -4,4 +4,8 @@ export async function register() {
   const { ensureAdminUser } = await import("@/lib/admin-init")
   runMigrations()
   ensureAdminUser()
+  const { startWorker } = await import("@/lib/worker")
+  startWorker()
+  const { startCron } = await import("@/lib/cron")
+  startCron()
 }
