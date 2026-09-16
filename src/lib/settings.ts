@@ -1,0 +1,43 @@
+import { eq } from "drizzle-orm"
+import { getDb } from "@/db"
+import { systemSettings } from "@/db/schema"
+
+export const SETTING_KEYS = {
+  baseUrl: "BASE_URL",
+  reviewTimeoutMinutes: "review_timeout_minutes",
+  weeklyCron: "weekly_cron",
+  systemDingtalkUrl: "system_dingtalk_webhook_url",
+  systemDingtalkSecret: "system_dingtalk_secret",
+  systemFeishuUrl: "system_feishu_webhook_url",
+  systemFeishuSecret: "system_feishu_secret",
+  ocrViewerPort: "ocr_viewer_port",
+} as const
+
+export function getSetting(key: string): string | null {
+  const db = getDb()
+  const row = db.select().from(systemSettings).where(eq(systemSettings.key, key)).get()
+  return row?.value ?? null
+}
+
+export function getSettingWithDefault(key: string, def: string): string {
+  return getSetting(key) ?? def
+}
+
+export function setSetting(key: string, value: string): void {
+  const db = getDb()
+  const row = db.select().from(systemSettings).where(eq(systemSettings.key, key)).get()
+  if (row) {
+    db.update(systemSettings).set({ value }).where(eq(systemSettings.key, key)).run()
+  } else {
+    db.insert(systemSettings).values({ key, value }).run()
+  }
+}
+
+export function getBaseUrl(): string {
+  return getSettingWithDefault(SETTING_KEYS.baseUrl, process.env.BASE_URL || "http://localhost:3000")
+}
+
+export function getReviewTimeoutMinutes(): number {
+  const v = Number(getSettingWithDefault(SETTING_KEYS.reviewTimeoutMinutes, "120"))
+  return Number.isFinite(v) && v > 0 ? v : 120
+}
