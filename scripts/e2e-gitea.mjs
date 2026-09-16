@@ -209,7 +209,8 @@ check("合并提交推送触发审核", mergeReview != null, settled2.map((r) =>
 const subUrl = `${GITEA_URL}/${GITEA_USER}/clone-test.git`
 try {
   git(workdir, ["submodule", "add", subUrl, "sub-clone"])
-  git(workdir, ["rm", "--cached", ".gitmodules"])
+  git(workdir, ["rm", "-f", ".gitmodules"])
+  fs.rmSync(path.join(workdir, ".gitmodules"), { force: true })
   commit("chore: add submodule gitlink only")
   const before3 = (await fetchRecords(projectId)).map((r) => r.id)
   push("HEAD:main")
