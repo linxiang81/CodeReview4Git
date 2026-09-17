@@ -1,6 +1,6 @@
 # CodeReview4Git
 
-自托管代码审核平台：统一管理 Git 仓库，接收 GitHub / GitLab / Gitea 的 push webhook，自动调用本机 [Open Code Review CLI](https://github.com/alibaba/open-code-review)（`ocr`）执行 AI 代码审核，审核报告经本站反代展示，并推送钉钉/飞书通知。
+自托管代码审核平台：统一管理 Git 仓库，接收 GitHub / GitLab / Gitea 的 push webhook，自动调用本机 [Open Code Review CLI](https://github.com/alibaba/open-code-review)（`ocr`）执行 AI 代码审核，审核报告在站内原生报告页展示，并推送钉钉/飞书通知。
 
 ## 功能
 
@@ -9,7 +9,7 @@
 - **自动审核**：push 事件整段区间一次审核（`ocr review --from <before> --to <after>`）；新分支首推、全子模块（gitlink-only）提交自动跳过；同区间去重
 - **串行队列**：SQLite 表驱动 FIFO 单 worker；单次审核超时可配（默认 120 分钟）超时终止；服务重启时中断记录标记失败可重试
 - **手工审核**：分支比较（merge-base 语义：基准 from / 目标 to）与 commit 对比
-- **报告展示**：`/ocr-viewer/*` 反代 OCR Viewer（localhost:5483），强制登录校验，浏览器无感访问
+- **报告展示**：审核详情页 `/reviews/<id>` 站内原生渲染 OCR 风格报告（severity/category 筛选、shiki 语法高亮明暗双主题），无需任何外部 viewer 进程
 - **通知**：项目级钉钉/飞书机器人（支持加签）收审核结果；系统级渠道收代码提交统计与 LLM 失效告警
 - **代码提交**：`/reports` 实时聚合 push 事件，支持周 / 月 / 自定义起止日期查询，按「姓名+邮箱」统计提交/推送次数；node-cron（默认每周日 23:00）按设置项「推送内容周期」（本周 / 上一周，仅影响定时推送）推送系统级通知，页面亦可手动推送当前查看周期
 - **多用户**：admin / user 双角色；admin 首启自动生成随机密码打印到控制台，首登强制改密；禁用用户即时吊销会话
@@ -24,7 +24,7 @@ Next.js 16（App Router，自定义 Node server）· TypeScript · Tailwind v4 +
 
 - Node.js ≥ 20.9
 - Git + OpenSSH（凭据选择 SSH 时使用）
-- 全局安装 `@alibaba-group/open-code-review`（站点会自动拉起 `ocr viewer`，也需预先完成 `ocr config provider` 的 LLM 配置或使用站点内 LLM 配置）
+- 全局安装 `@alibaba-group/open-code-review`（审核执行依赖 `ocr review` CLI，需预先完成 `ocr config provider` 的 LLM 配置或使用站点内 LLM 配置）
 - 可选：pm2 / NSSM 用于进程守护
 
 ### 环境变量（项目根 `.env`）
@@ -52,7 +52,7 @@ npm run build
 npm start          # 通过自定义 Node server 启动（默认端口 3000，PORT 可覆盖）
 ```
 
-首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、探测并拉起 OCR Viewer（端口 5483，即 `--addr :5483`）、启动审核 worker 与代码提交统计 cron。
+首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、启动审核 worker 与代码提交统计 cron。
 
 ### Gitea/GitLab Webhook 注意事项
 
@@ -73,7 +73,7 @@ node scripts/e2e-gitea.mjs
 # 可用环境变量覆盖：GITEA_URL / GITEA_TOKEN / GITEA_USER / SITE_URL / SITE_ADMIN / SITE_PASS / E2E_REPO
 ```
 
-脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 反代报告页 → 通知内容 → 手动分支比较 → 代码提交手动推送。
+脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 站内报告页 → 通知内容 → 手动分支比较 → 代码提交手动推送。
 
 ## 项目结构
 
@@ -82,13 +82,12 @@ src/
   app/
     (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 代码提交 / LLM 配置 / 设置 / 用户
     api/              # REST API（auth、projects、reviews、webhook、settings、reports…）
-    ocr-viewer/       # OCR Viewer 反代（含 /r/* 与 /static/* 同路径反代）
     login|change-password/
   components/         # UI 组件
   db/                 # Drizzle schema 与迁移
   lib/                # 业务库（worker、crypto、git、platforms、notify、reports、settings…）
   proxy.ts            # 会话门禁（原 middleware，Next 16 更名 proxy）
-  instrumentation.ts  # 启动钩子：迁移、admin 初始化、worker、viewer、cron
+  instrumentation.ts  # 启动钩子：迁移、admin 初始化、worker、cron
 server.js             # 自定义 Node server（Keep-Alive 调优，见下）
 drizzle/              # 生成的 SQL 迁移
 scripts/e2e-gitea.mjs # Gitea 全链路自测
@@ -97,8 +96,7 @@ docs/p0-findings.md   # 环境实测结论（repoDir 映射规则、网络方向
 
 ## 实现要点（踩坑记录）
 
-- **OCR Viewer Host 校验**：viewer 仅接受 `Host: localhost:<port>` 的请求，反代转发时必须重写 Host 头
-- **`ocr viewer --addr :5483`**：必须使用冒号形式才能绑定 0.0.0.0
+- **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀
 - **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时

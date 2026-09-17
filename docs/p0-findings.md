@@ -23,12 +23,14 @@
 
 **Webhook 回调地址必须用「容器可达的宿主 IP」**（不能是容器内 localhost，也不能是容器网关）；IP 为 DHCP 分配，E2E 脚本应动态获取而非写死。
 
-## 3. OCR viewer（v1.12.4）
+## 3. OCR viewer（v1.12.4，⚠️ 历史 — viewer 依赖已移除）
+
+> 站点已改为原生报告页（`/reviews/<id>`），不再拉起或反代 OCR viewer。以下结论保留作历史参考。
 
 - 启动：`ocr viewer --addr :5483 --open=never`。**`--addr` 必须带冒号形式 `:5483` 绑定 0.0.0.0**（默认 `localhost:5483` 仅回环）。
 - **viewer 自带 Host 校验**：请求 Host 头非 `localhost:<port>`（如经 LAN IP 访问）→ 403 Forbidden。网络可达但被应用层拒绝。
-- 推论：站点反代 `/ocr-viewer/*` → `http://localhost:<port>/*` 时**必须重写 Host 头为 `localhost:<port>`**，否则浏览器经站点访问全部 403。
-- 平台容器直连 viewer 无意义（403 + 架构上不需要）；一切报告访问走站点反代。
+- 推论：若做站点反代 `/ocr-viewer/*` → `http://localhost:<port>/*` 时**必须重写 Host 头为 `localhost:<port>`**，否则浏览器经站点访问全部 403。
+- 平台容器直连 viewer 无意义（403 + 架构上不需要）。
 
 ## 4. LLM（OpenAI 兼容网关）
 
