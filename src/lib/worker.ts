@@ -162,7 +162,10 @@ async function processRecord(recordId: number) {
 async function notifyIfDone(recordId: number) {
   try {
     const { sendReviewNotification } = await import("@/lib/notify")
-    await sendReviewNotification(recordId)
+    const results = await sendReviewNotification(recordId)
+    for (const r of results) {
+      console.log(`[notify] 记录 ${recordId}: ${r.ok ? "✓" : "✗"} ${r.message}`)
+    }
   } catch {
     // 通知失败仅记日志，不影响审核结果
     console.error(`[notify] 记录 ${recordId} 通知发送失败`)
