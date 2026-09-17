@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core"
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core"
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -79,18 +79,22 @@ export const reviewRecords = sqliteTable("review_records", {
   createdAt: text("created_at").notNull(),
 })
 
-export const pushEvents = sqliteTable("push_events", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  branch: text("branch").notNull(),
-  beforeSha: text("before_sha").notNull(),
-  afterSha: text("after_sha").notNull(),
-  commitCount: integer("commit_count").notNull().default(0),
-  pusherName: text("pusher_name"),
-  pusherEmail: text("pusher_email"),
-  authorsJson: text("authors_json"),
-  receivedAt: text("received_at").notNull(),
-})
+export const pushEvents = sqliteTable(
+  "push_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    branch: text("branch").notNull(),
+    beforeSha: text("before_sha").notNull(),
+    afterSha: text("after_sha").notNull(),
+    commitCount: integer("commit_count").notNull().default(0),
+    pusherName: text("pusher_name"),
+    pusherEmail: text("pusher_email"),
+    authorsJson: text("authors_json"),
+    receivedAt: text("received_at").notNull(),
+  },
+  (table) => [index("push_events_received_at_idx").on(table.receivedAt)],
+)
 
 export const notifyChannels = sqliteTable("notify_channels", {
   id: integer("id").primaryKey({ autoIncrement: true }),
