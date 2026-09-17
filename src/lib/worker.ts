@@ -442,22 +442,42 @@ function spawnOcr(args: string[], llmEnv: Record<string, string>, timeoutMin: nu
     let stdout = ""
     let stderr = ""
     let timedOut = false
-    const timer = setTimeout(
-      () => {
-        timedOut = true
-        child.kill("SIGKILL")
-      },
-      (timeoutMin + 5) * 60 * 1000,
-    )
-    child.stdout.on("data", (d) => (stdout += String(d)))
-    child.stderr.on("data", (d) => (stderr += String(d)))
-    child.on("error", (e) => {
+    let settled = false
+
+    // 结算一次：exit（进程终止即触发）与 close（stdio 全关才触发）取先；
+    // shell 的孙子进程（如 git/LLM 子调用）会继承 stdio 管道，若只监听 close，
+    // 杀掉直接子进程后管道仍被孙进程占用，promise 永不结算，队列卡死。
+    const finish = (result: OcrResult) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
-      resolve({ code: -1, stdout, stderr: `${stderr}\n${e.message}`, timedOut })
+      resolve(result)
+    }
+    const killTree = () => {
+      if (process.platform === "win32" && child.pid) {
+        // taskkill /T 终止整棵进程树（cmd → ocr → git/…），单杀 cmd 会留下孤儿持有管道
+        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          windowsHide: true,
+          stdio: "ignore",
+        })
+      } else {
+        child.kill("SIGKILL")
+      }
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      killTree()
+    }, (timeoutMin + 5) * 60 * 1000)
+    child.stdout?.on("data", (d) => (stdout += String(d)))
+    child.stderr?.on("data", (d) => (stderr += String(d)))
+    child.on("error", (e) => {
+      finish({ code: -1, stdout, stderr: `${stderr}\n${e.message}`, timedOut })
+    })
+    child.on("exit", (code) => {
+      finish({ code, stdout, stderr, timedOut })
     })
     child.on("close", (code) => {
-      clearTimeout(timer)
-      resolve({ code, stdout, stderr, timedOut })
+      finish({ code, stdout, stderr, timedOut })
     })
   })
 }
