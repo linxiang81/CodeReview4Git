@@ -271,23 +271,22 @@ let manualRecord = null
 }
 check("手动分支比较审核完成", manualRecord?.status === "success", manualRecord?.status ?? "")
 
-// 场景 5：反代报告页可访问（repoDir 由项目 slug 推导：数据目录为 data/repos/<slug>）
-if (realReview?.ocrSessionUuid) {
-  const repoDir = `E_workspace-project-data-repos-${addData.slug}`
-  const reportUrl = `${SITE_URL}/ocr-viewer/r/${repoDir}/${realReview.ocrSessionUuid}`
+// 场景 5：站内报告详情页可访问
+if (realReview) {
+  const reportUrl = `${SITE_URL}/reviews/${realReview.id}`
   const reportRes = await fetch(reportUrl, { headers: { Cookie: cookie } })
-  check("反代报告页可访问", reportRes.ok, `${reportRes.status} ${reportUrl}`)
+  check("站内报告详情页可访问", reportRes.ok, `${reportRes.status} ${reportUrl}`)
   const noAuthRes = await fetch(reportUrl, { redirect: "manual" })
   check("未登录访问报告被拦截", noAuthRes.status === 307 || noAuthRes.status === 401, String(noAuthRes.status))
 } else {
-  check("反代报告页可访问", false, "无 sessionUUID")
+  check("站内报告详情页可访问", false, "无成功审核记录")
 }
 
 // 场景 6：通知消息（mock 钉钉）链接正确
 await new Promise((r) => setTimeout(r, 3000))
 const dingMsgs = notifications.filter((n) => n.url === "/dingtalk")
 check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
-const expectUrl = dingMsgs.some((n) => n.body.includes("ocr-viewer/r/"))
+const expectUrl = dingMsgs.some((n) => n.body.includes("/reviews/"))
 check("通知包含本站报告链接", expectUrl)
 
 // 场景 7：代码提交手动推送（临时指向 mock，结束后还原）
