@@ -5,13 +5,11 @@ const globalState = globalThis as typeof globalThis & {
   __cr4g_cron?: { scheduled: boolean; task?: ReturnType<typeof cron.schedule> }
 }
 
-export function startCron() {
-  if (!globalState.__cr4g_cron) globalState.__cr4g_cron = { scheduled: false }
-  if (globalState.__cr4g_cron.scheduled) return
+function schedule(): boolean {
   const expr = getSettingWithDefault(SETTING_KEYS.weeklyCron, "0 23 * * 0")
   if (!cron.validate(expr)) {
     console.error(`[cron] 周报 cron 表达式无效: ${expr}，未调度`)
-    return
+    return false
   }
   const task = cron.schedule(
     expr,
@@ -28,4 +26,22 @@ export function startCron() {
     { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
   )
   globalState.__cr4g_cron = { scheduled: true, task }
+  console.log(`[cron] 周报调度已更新: ${expr}`)
+  return true
+}
+
+export function startCron() {
+  if (globalState.__cr4g_cron?.scheduled) return
+  schedule()
+}
+
+export function isValidCron(expr: string): boolean {
+  return cron.validate(expr)
+}
+
+/** 系统设置修改 weeklyCron 后热更新调度（无需重启） */
+export function restartCron(): boolean {
+  globalState.__cr4g_cron?.task?.stop()
+  globalState.__cr4g_cron = { scheduled: false }
+  return schedule()
 }

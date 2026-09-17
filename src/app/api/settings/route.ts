@@ -62,6 +62,13 @@ export async function PUT(request: Request) {
     )
   }
   const d = parsed.data
+  if (d.weeklyCron !== undefined) {
+    // 先校验再写库，无效表达式直接拒绝
+    const { isValidCron } = await import("@/lib/cron")
+    if (!isValidCron(d.weeklyCron)) {
+      return NextResponse.json({ error: `cron 表达式无效: ${d.weeklyCron}` }, { status: 400 })
+    }
+  }
   if (d.baseUrl !== undefined) setSetting(SETTING_KEYS.baseUrl, d.baseUrl)
   if (d.reviewTimeoutMinutes !== undefined)
     setSetting(SETTING_KEYS.reviewTimeoutMinutes, String(d.reviewTimeoutMinutes))
@@ -73,6 +80,11 @@ export async function PUT(request: Request) {
   if (d.systemFeishuSecret !== undefined)
     setSetting(SETTING_KEYS.systemFeishuSecret, d.systemFeishuSecret)
   if (d.ocrViewerPort !== undefined) setSetting(SETTING_KEYS.ocrViewerPort, d.ocrViewerPort)
+  if (d.weeklyCron !== undefined) {
+    // cron 表达式变更后热更新调度，无需重启
+    const { restartCron } = await import("@/lib/cron")
+    restartCron()
+  }
   return NextResponse.json({ ok: true })
 }
 
