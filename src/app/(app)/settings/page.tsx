@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
-import { SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, SETTING_KEYS } from "@/lib/settings"
 import { SettingsForm } from "@/components/settings-form"
 
 export const dynamic = "force-dynamic"
@@ -19,6 +19,7 @@ export default async function SettingsPage() {
     baseUrl: map.get(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "http://localhost:3000",
     reviewTimeoutMinutes: map.get(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
     weeklyCron: map.get(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
+    weeklyReportPeriod: getReportPeriod(),
     systemDingtalkUrl: map.get(SETTING_KEYS.systemDingtalkUrl) ?? "",
     systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
     systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",

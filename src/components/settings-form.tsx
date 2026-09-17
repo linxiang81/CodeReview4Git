@@ -6,11 +6,19 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 
 type Settings = {
   baseUrl: string
   reviewTimeoutMinutes: string
   weeklyCron: string
+  weeklyReportPeriod: "current" | "previous"
   systemDingtalkUrl: string
   systemDingtalkSecret: string
   systemFeishuUrl: string
@@ -40,6 +48,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           baseUrl: s.baseUrl,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
           weeklyCron: s.weeklyCron,
+          weeklyReportPeriod: s.weeklyReportPeriod,
           systemDingtalkUrl: s.systemDingtalkUrl,
           systemDingtalkSecret: s.systemDingtalkSecret,
           systemFeishuUrl: s.systemFeishuUrl,
@@ -103,12 +112,30 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       </Card>
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">周报</CardTitle>
+          <CardTitle className="text-base">工作报告（周）</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="s-cron">Cron 表达式（默认每周日 23:00）</Label>
             <Input id="s-cron" value={s.weeklyCron} onChange={(e) => set("weeklyCron", e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-period">推送内容周期（仅定时推送）</Label>
+            <Select
+              value={s.weeklyReportPeriod}
+              onValueChange={(v) => set("weeklyReportPeriod", v as "current" | "previous")}
+            >
+              <SelectTrigger id="s-period">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="current">本周（current）</SelectItem>
+                <SelectItem value="previous">上一周（previous）</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              周一早上触发建议选「上一周」；周日晚触发建议选「本周」；仅影响定时推送，页面手动推送按当前查看周期。
+            </p>
           </div>
         </CardContent>
       </Card>

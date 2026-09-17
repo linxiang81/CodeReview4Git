@@ -21,6 +21,7 @@ export async function GET(request: Request) {
       baseUrl: map.get(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "",
       reviewTimeoutMinutes: map.get(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
       weeklyCron: map.get(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
+      weeklyReportPeriod: map.get(SETTING_KEYS.weeklyReportPeriod) ?? "current",
       systemDingtalkUrl: map.get(SETTING_KEYS.systemDingtalkUrl) ?? "",
       systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
       systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
@@ -34,6 +35,7 @@ const putSchema = z.object({
   baseUrl: z.string().url().optional(),
   reviewTimeoutMinutes: z.number().int().min(1).max(10080).optional(),
   weeklyCron: z.string().max(64).optional(),
+  weeklyReportPeriod: z.enum(["current", "previous"]).optional(),
   systemDingtalkUrl: z.string().max(512).optional(),
   systemDingtalkSecret: z.string().max(128).optional(),
   systemFeishuUrl: z.string().max(512).optional(),
@@ -73,6 +75,8 @@ export async function PUT(request: Request) {
   if (d.reviewTimeoutMinutes !== undefined)
     setSetting(SETTING_KEYS.reviewTimeoutMinutes, String(d.reviewTimeoutMinutes))
   if (d.weeklyCron !== undefined) setSetting(SETTING_KEYS.weeklyCron, d.weeklyCron)
+  if (d.weeklyReportPeriod !== undefined)
+    setSetting(SETTING_KEYS.weeklyReportPeriod, d.weeklyReportPeriod)
   if (d.systemDingtalkUrl !== undefined) setSetting(SETTING_KEYS.systemDingtalkUrl, d.systemDingtalkUrl)
   if (d.systemDingtalkSecret !== undefined)
     setSetting(SETTING_KEYS.systemDingtalkSecret, d.systemDingtalkSecret)

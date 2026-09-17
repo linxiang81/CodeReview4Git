@@ -1,11 +1,13 @@
 import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
+import type { ReportPeriod } from "@/lib/report-range"
 
 export const SETTING_KEYS = {
   baseUrl: "BASE_URL",
   reviewTimeoutMinutes: "review_timeout_minutes",
   weeklyCron: "weekly_cron",
+  weeklyReportPeriod: "weekly_report_period",
   systemDingtalkUrl: "system_dingtalk_webhook_url",
   systemDingtalkSecret: "system_dingtalk_secret",
   systemFeishuUrl: "system_feishu_webhook_url",
@@ -40,4 +42,9 @@ export function getBaseUrl(): string {
 export function getReviewTimeoutMinutes(): number {
   const v = Number(getSettingWithDefault(SETTING_KEYS.reviewTimeoutMinutes, "120"))
   return Number.isFinite(v) && v > 0 ? v : 120
+}
+
+/** 定时推送内容周期；非法/缺失回退 current。每次 cron 触发时实时读取。 */
+export function getReportPeriod(): ReportPeriod {
+  return getSetting(SETTING_KEYS.weeklyReportPeriod) === "previous" ? "previous" : "current"
 }
