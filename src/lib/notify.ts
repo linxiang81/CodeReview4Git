@@ -5,6 +5,7 @@ import { notifyChannels, projects, reviewRecords, systemSettings } from "@/db/sc
 import { decryptSecret } from "@/lib/crypto"
 import { getBaseUrl } from "@/lib/settings"
 import { pathToRepoDir } from "@/lib/slug"
+import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
 
 type NotifyResult = { ok: boolean; message: string }
 
@@ -46,6 +47,10 @@ export function buildReviewMessage(
   ]
   if (record.status === "success") {
     lines.push(`**评论数**: ${record.commentsCount ?? 0}`)
+    const severityLine = formatSeverityCounts(parseCountsJson(record.severityCounts))
+    if (severityLine) lines.push(`**严重度**: ${severityLine}`)
+    const categoryLine = formatCategoryCounts(parseCountsJson(record.categoryCounts))
+    if (categoryLine) lines.push(`**类别**: ${categoryLine}`)
   }
   if (record.status === "failed" && record.errorMessage) {
     lines.push(`**失败原因**: ${record.errorMessage}`)

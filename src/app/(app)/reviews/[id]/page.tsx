@@ -15,6 +15,7 @@ import {
 import { reportUrlPath } from "@/lib/notify"
 import { RetryButton } from "@/components/retry-button"
 import { LocalTime } from "@/components/local-time"
+import { StatsSummary } from "@/components/review-stats"
 import fs from "node:fs"
 import { redirect } from "next/navigation"
 
@@ -156,6 +157,7 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
                 </p>
               </div>
             )}
+            <StatsSummary severityRaw={record.severityCounts} categoryRaw={record.categoryCounts} />
             <RawOutput raw={rawOutput} />
             {(record.status === "failed" || record.status === "skipped") && (
               <RetryButton recordId={record.id} />

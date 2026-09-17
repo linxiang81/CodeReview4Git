@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { LocalTime } from "@/components/local-time"
+import { SeverityBadges } from "@/components/review-stats"
 import {
   Table,
   TableBody,
@@ -87,6 +88,7 @@ export default async function ReviewsPage(props: {
       skipReason: reviewRecords.skipReason,
       errorMessage: reviewRecords.errorMessage,
       commentsCount: reviewRecords.commentsCount,
+      severityCounts: reviewRecords.severityCounts,
       ocrSessionUuid: reviewRecords.ocrSessionUuid,
       localPath: projects.localPath,
       createdAt: reviewRecords.createdAt,
@@ -218,7 +220,12 @@ export default async function ReviewsPage(props: {
                     )}
                   </div>
                 </TableCell>
-                <TableCell>{r.commentsCount ?? "-"}</TableCell>
+                <TableCell>
+                  <div className="flex flex-col items-start gap-1">
+                    <span>{r.commentsCount ?? "-"}</span>
+                    <SeverityBadges raw={r.severityCounts} />
+                  </div>
+                </TableCell>
                 <TableCell className="text-xs">
                   <LocalTime utc={r.createdAt} />
                 </TableCell>

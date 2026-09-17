@@ -11,6 +11,7 @@ import { runGit, fetchProject } from "@/lib/git"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewTimeoutMinutes } from "@/lib/settings"
+import { aggregateComments } from "@/lib/ocr-stats"
 
 type RepoLock = {
   queue: Promise<void>
@@ -328,6 +329,7 @@ async function runReview(
   if (result.code === 0 && outputJson) {
     const commentsCount = countComments(outputJson)
     const sessionUuid = captureSessionUuid(outputJson, project.localPath, beforeSessions)
+    const stats = aggregateComments(outputJson.comments)
     const ocrStatus = typeof outputJson.status === "string" ? outputJson.status : null
     if (ocrStatus === "skipped") {
       const msg = typeof outputJson.message === "string" ? outputJson.message : "OCR 跳过"
@@ -336,6 +338,8 @@ async function runReview(
           status: "skipped",
           skipReason: `ocr: ${msg.slice(0, 120)}`,
           commentsCount,
+          severityCounts: JSON.stringify(stats.severity),
+          categoryCounts: JSON.stringify(stats.category),
           ocrSessionUuid: sessionUuid,
           reportPath: outputPath,
           finishedAt: nowIso(),
@@ -348,6 +352,8 @@ async function runReview(
       .set({
         status: "success",
         commentsCount,
+        severityCounts: JSON.stringify(stats.severity),
+        categoryCounts: JSON.stringify(stats.category),
         ocrSessionUuid: sessionUuid,
         reportPath: outputPath,
         finishedAt: nowIso(),

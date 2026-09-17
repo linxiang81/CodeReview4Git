@@ -15,6 +15,13 @@
       "when": 1789627835682,
       "tag": "0001_groovy_roughhouse",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1789635003050,
+      "tag": "0002_greedy_frog_thor",
+      "breakpoints": true
     }
   ]
 }

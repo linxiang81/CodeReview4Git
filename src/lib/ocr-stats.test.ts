@@ -1,0 +1,92 @@
+import { describe, it, expect } from "vitest"
+import {
+  aggregateComments,
+  formatCategoryCounts,
+  formatSeverityCounts,
+  parseCountsJson,
+} from "./ocr-stats"
+
+describe("aggregateComments", () => {
+  it("aggregates severity and category counts", () => {
+    const comments = [
+      { severity: "high", category: "bug" },
+      { severity: "high", category: "security" },
+      { severity: "medium", category: "bug" },
+      { severity: "low", category: "maintainability" },
+    ]
+    expect(aggregateComments(comments)).toEqual({
+      severity: { high: 2, medium: 1, low: 1 },
+      category: { bug: 2, security: 1, maintainability: 1 },
+    })
+  })
+
+  it("counts unknown values as-is and trims/case-normalizes", () => {
+    const comments = [
+      { severity: "High", category: " Bug " },
+      { severity: "critical", category: "style" },
+    ]
+    expect(aggregateComments(comments)).toEqual({
+      severity: { high: 1, critical: 1 },
+      category: { bug: 1, style: 1 },
+    })
+  })
+
+  it("tolerates empty arrays and missing fields", () => {
+    expect(aggregateComments([])).toEqual({ severity: {}, category: {} })
+    expect(aggregateComments([{ severity: "high" }, { category: "bug" }, {}])).toEqual({
+      severity: { high: 1 },
+      category: { bug: 1 },
+    })
+  })
+
+  it("tolerates non-array and non-object input", () => {
+    expect(aggregateComments(undefined)).toEqual({ severity: {}, category: {} })
+    expect(aggregateComments(null)).toEqual({ severity: {}, category: {} })
+    expect(aggregateComments("nope")).toEqual({ severity: {}, category: {} })
+    expect(aggregateComments([null, 42, "x"])).toEqual({ severity: {}, category: {} })
+  })
+})
+
+describe("parseCountsJson", () => {
+  it("parses valid JSON with positive numbers", () => {
+    expect(parseCountsJson('{"high":2,"low":1}')).toEqual({ high: 2, low: 1 })
+  })
+
+  it("drops zero and negative entries", () => {
+    expect(parseCountsJson('{"high":2,"low":0,"mid":-1}')).toEqual({ high: 2 })
+  })
+
+  it("returns null for null/empty/invalid/empty-object input", () => {
+    expect(parseCountsJson(null)).toBeNull()
+    expect(parseCountsJson(undefined)).toBeNull()
+    expect(parseCountsJson("")).toBeNull()
+    expect(parseCountsJson("not json")).toBeNull()
+    expect(parseCountsJson("{}")).toBeNull()
+    expect(parseCountsJson("[1,2]")).toBeNull()
+  })
+})
+
+describe("formatSeverityCounts", () => {
+  it("orders 高/中/低 and skips zero entries", () => {
+    expect(formatSeverityCounts({ low: 1, high: 2, medium: 0 })).toBe("高 2 / 低 1")
+  })
+
+  it("appends unknown keys and returns null when empty", () => {
+    expect(formatSeverityCounts({ critical: 3 })).toBe("critical 3")
+    expect(formatSeverityCounts({})).toBeNull()
+    expect(formatSeverityCounts(null)).toBeNull()
+  })
+})
+
+describe("formatCategoryCounts", () => {
+  it("sorts by count desc then name", () => {
+    expect(formatCategoryCounts({ bug: 2, security: 3, style: 2 })).toBe(
+      "security 3, bug 2, style 2",
+    )
+  })
+
+  it("returns null when empty", () => {
+    expect(formatCategoryCounts({})).toBeNull()
+    expect(formatCategoryCounts(null)).toBeNull()
+  })
+})

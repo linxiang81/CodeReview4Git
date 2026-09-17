@@ -69,6 +69,8 @@ export const reviewRecords = sqliteTable("review_records", {
   skipReason: text("skip_reason"),
   errorMessage: text("error_message"),
   commentsCount: integer("comments_count"),
+  severityCounts: text("severity_counts"),
+  categoryCounts: text("category_counts"),
   ocrSessionUuid: text("ocr_session_uuid"),
   reportPath: text("report_path"),
   llmConfigId: integer("llm_config_id").references(() => llmConfigs.id),
