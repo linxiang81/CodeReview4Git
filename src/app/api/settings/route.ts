@@ -4,7 +4,6 @@ import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
 import { getReportPeriod, setSetting, SETTING_KEYS } from "@/lib/settings"
-import { startViewerIfPossible } from "@/lib/ocr-viewer"
 
 export async function GET(request: Request) {
   try {
@@ -26,7 +25,6 @@ export async function GET(request: Request) {
       systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
       systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
       systemFeishuSecret: map.get(SETTING_KEYS.systemFeishuSecret) ?? "",
-      ocrViewerPort: map.get(SETTING_KEYS.ocrViewerPort) ?? "5483",
     },
   })
 }
@@ -40,7 +38,6 @@ const putSchema = z.object({
   systemDingtalkSecret: z.string().max(128).optional(),
   systemFeishuUrl: z.string().max(512).optional(),
   systemFeishuSecret: z.string().max(128).optional(),
-  ocrViewerPort: z.string().regex(/^\d{1,5}$/).optional(),
 })
 
 export async function PUT(request: Request) {
@@ -83,22 +80,10 @@ export async function PUT(request: Request) {
   if (d.systemFeishuUrl !== undefined) setSetting(SETTING_KEYS.systemFeishuUrl, d.systemFeishuUrl)
   if (d.systemFeishuSecret !== undefined)
     setSetting(SETTING_KEYS.systemFeishuSecret, d.systemFeishuSecret)
-  if (d.ocrViewerPort !== undefined) setSetting(SETTING_KEYS.ocrViewerPort, d.ocrViewerPort)
   if (d.weeklyCron !== undefined) {
     // cron 表达式变更后热更新调度，无需重启
     const { restartCron } = await import("@/lib/cron")
     restartCron()
   }
   return NextResponse.json({ ok: true })
-}
-
-export async function POST(request: Request) {
-  try {
-    await requireAdmin()
-  } catch (e) {
-    const status = e instanceof AuthError ? e.status : 500
-    return NextResponse.json({ error: (e as Error).message }, { status })
-  }
-  const ok = await startViewerIfPossible()
-  return NextResponse.json({ ok, message: ok ? "OCR viewer 已就绪" : "启动请求已发出或失败，请稍后检查" })
 }

@@ -23,7 +23,6 @@ type Settings = {
   systemDingtalkSecret: string
   systemFeishuUrl: string
   systemFeishuSecret: string
-  ocrViewerPort: string
 }
 
 export function SettingsForm({ initial }: { initial: Settings }) {
@@ -53,7 +52,6 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           systemDingtalkSecret: s.systemDingtalkSecret,
           systemFeishuUrl: s.systemFeishuUrl,
           systemFeishuSecret: s.systemFeishuSecret,
-          ocrViewerPort: s.ocrViewerPort,
         }),
       })
       const data = await res.json()
@@ -62,13 +60,6 @@ export function SettingsForm({ initial }: { initial: Settings }) {
     } finally {
       setLoading(false)
     }
-  }
-
-  async function probeViewer() {
-    setMsg("正在探测 OCR viewer…")
-    const res = await fetch("/api/settings", { method: "POST" })
-    const data = await res.json()
-    setMsg(data.message)
   }
 
   return (
@@ -91,22 +82,6 @@ export function SettingsForm({ initial }: { initial: Settings }) {
               value={s.reviewTimeoutMinutes}
               onChange={(e) => set("reviewTimeoutMinutes", e.target.value)}
             />
-          </div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">OCR Viewer</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="s-port">Viewer 端口</Label>
-            <Input id="s-port" value={s.ocrViewerPort} onChange={(e) => set("ocrViewerPort", e.target.value)} />
-          </div>
-          <div className="flex items-end">
-            <Button type="button" variant="outline" onClick={probeViewer}>
-              探测并启动 Viewer
-            </Button>
           </div>
         </CardContent>
       </Card>

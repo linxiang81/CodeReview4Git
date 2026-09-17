@@ -4,7 +4,6 @@ import { getDb } from "@/db"
 import { notifyChannels, projects, reviewRecords, systemSettings } from "@/db/schema"
 import { decryptSecret } from "@/lib/crypto"
 import { getBaseUrl } from "@/lib/settings"
-import { pathToRepoDir } from "@/lib/slug"
 import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
 
 type NotifyResult = { ok: boolean; message: string }
@@ -14,16 +13,13 @@ function shortSha(sha: string | null): string {
 }
 
 /** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / ngrok 等任意域名） */
-export function reportUrlPath(record: typeof reviewRecords.$inferSelect, project: typeof projects.$inferSelect): string {
-  if (record.status === "success" && record.ocrSessionUuid) {
-    return `/ocr-viewer/r/${pathToRepoDir(project.localPath ?? project.slug)}/${record.ocrSessionUuid}`
-  }
+export function reportUrlPath(record: typeof reviewRecords.$inferSelect): string {
   return `/reviews/${record.id}`
 }
 
 /** 绝对链接：仅用于 IM 推送消息（钉钉/飞书需要完整 URL） */
-export function buildReportUrl(record: typeof reviewRecords.$inferSelect, project: typeof projects.$inferSelect): string {
-  return `${getBaseUrl()}${reportUrlPath(record, project)}`
+export function buildReportUrl(record: typeof reviewRecords.$inferSelect): string {
+  return `${getBaseUrl()}${reportUrlPath(record)}`
 }
 
 export function buildReviewMessage(
@@ -58,7 +54,7 @@ export function buildReviewMessage(
   if (record.status === "skipped" && record.skipReason) {
     lines.push(`**跳过原因**: ${record.skipReason}`)
   }
-  lines.push(`**报告**: ${buildReportUrl(record, project)}`)
+  lines.push(`**报告**: ${buildReportUrl(record)}`)
   return {
     title: `代码审核结果 - ${project.name}`,
     markdown: lines.join("\n\n"),

@@ -12,7 +12,6 @@ export const SETTING_KEYS = {
   systemDingtalkSecret: "system_dingtalk_secret",
   systemFeishuUrl: "system_feishu_webhook_url",
   systemFeishuSecret: "system_feishu_secret",
-  ocrViewerPort: "ocr_viewer_port",
 } as const
 
 export function getSetting(key: string): string | null {

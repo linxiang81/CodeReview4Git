@@ -24,7 +24,6 @@ export default async function SettingsPage() {
     systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
     systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
     systemFeishuSecret: map.get(SETTING_KEYS.systemFeishuSecret) ?? "",
-    ocrViewerPort: map.get(SETTING_KEYS.ocrViewerPort) ?? "5483",
   }
 
   return (
