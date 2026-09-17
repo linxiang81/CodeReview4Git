@@ -26,15 +26,10 @@ export default async function ReportsPage(props: {
   const range = resolveRange(sp, new Date())
   const report = aggregateRange(range.start, range.endExclusive)
 
-  function tabHref(mode: ReportMode): string {
-    if (mode === "custom") return `/reports?mode=custom&start=${range.startDay}&end=${range.endDay}`
-    return `/reports?mode=${mode}&date=${range.startDay}`
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">工作报告</h1>
+        <h1 className="text-xl font-semibold">代码提交</h1>
         {me.role === "admin" && !range.error && (
           <PushReportButton mode={range.mode} start={range.startDay} end={range.endDay} />
         )}
@@ -48,7 +43,7 @@ export default async function ReportsPage(props: {
           {TABS.map((t) => (
             <Link
               key={t.mode}
-              href={tabHref(t.mode)}
+              href={range.tabHrefs[t.mode]}
               className={cn(
                 "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-all",
                 range.mode === t.mode && "bg-background text-foreground shadow",
@@ -79,6 +74,8 @@ export default async function ReportsPage(props: {
         {range.mode === "custom" && (
           <form method="get" action="/reports" className="flex flex-wrap items-end gap-3">
             <input type="hidden" name="mode" value="custom" />
+            <input type="hidden" name="date" value={range.weekDay} />
+            <input type="hidden" name="mdate" value={range.monthDay} />
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="r-start">
                 开始日期
