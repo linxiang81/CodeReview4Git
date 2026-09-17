@@ -87,7 +87,8 @@ export async function destroyCurrentSession(): Promise<void> {
 
 export function revokeUserSessions(userId: number): void {
   const db = getDb()
-  db.delete(sessions).where(eq(sessions.userId, userId))
+  // drizzle better-sqlite3 语句为惰性构建，必须显式 .run() 才会执行
+  db.delete(sessions).where(eq(sessions.userId, userId)).run()
 }
 
 export async function requireUser(): Promise<SessionUser> {
