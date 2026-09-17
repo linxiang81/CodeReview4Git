@@ -8,7 +8,7 @@ const globalState = globalThis as typeof globalThis & {
 function schedule(): boolean {
   const expr = getSettingWithDefault(SETTING_KEYS.weeklyCron, "0 23 * * 0")
   if (!cron.validate(expr)) {
-    console.error(`[cron] 周报 cron 表达式无效: ${expr}，未调度`)
+    console.error(`[cron] 工作报告 cron 表达式无效: ${expr}，未调度`)
     return false
   }
   const task = cron.schedule(
@@ -16,17 +16,17 @@ function schedule(): boolean {
     () => {
       void (async () => {
         try {
-          const { generateWeeklyReport } = await import("@/lib/weekly")
-          await generateWeeklyReport(new Date())
+          const { pushScheduledNotification } = await import("@/lib/reports")
+          await pushScheduledNotification(new Date())
         } catch (e) {
-          console.error("[cron] 周报生成失败:", (e as Error).message)
+          console.error("[cron] 工作报告（周）生成失败:", (e as Error).message)
         }
       })()
     },
     { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
   )
   globalState.__cr4g_cron = { scheduled: true, task }
-  console.log(`[cron] 周报调度已更新: ${expr}`)
+  console.log(`[cron] 工作报告调度已更新: ${expr}`)
   return true
 }
 
