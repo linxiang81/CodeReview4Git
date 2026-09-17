@@ -180,5 +180,8 @@ export async function sendSystemNotification(title: string, markdown: string, te
   if (feishuUrl) {
     results.push(await sendFeishu(feishuUrl, feishuSecret, title, text))
   }
+  for (const r of results) {
+    console.log(`[notify:system] ${title}: ${r.ok ? "✓" : "✗"} ${r.message}`)
+  }
   return results
 }
