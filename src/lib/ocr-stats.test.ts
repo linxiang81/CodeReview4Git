@@ -81,13 +81,14 @@ describe("formatSeverityCounts", () => {
 })
 
 describe("formatCategoryCounts", () => {
-  it("sorts by count desc then name", () => {
+  it("sorts by count desc then name with Chinese labels", () => {
     expect(formatCategoryCounts({ bug: 2, security: 3, style: 2 })).toBe(
-      "security 3, bug 2, style 2",
+      "安全 3, 缺陷 2, 风格 2",
     )
   })
 
-  it("returns null when empty", () => {
+  it("keeps unknown keys as-is and returns null when empty", () => {
+    expect(formatCategoryCounts({ weird: 1 })).toBe("weird 1")
     expect(formatCategoryCounts({})).toBeNull()
     expect(formatCategoryCounts(null)).toBeNull()
   })

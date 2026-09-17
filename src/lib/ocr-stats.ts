@@ -9,6 +9,16 @@ export const SEVERITY_LABEL: Record<string, string> = {
   low: "低",
 }
 
+export const CATEGORY_LABEL: Record<string, string> = {
+  security: "安全",
+  bug: "缺陷",
+  performance: "性能",
+  maintainability: "可维护性",
+  style: "风格",
+  documentation: "文档",
+  other: "其他",
+}
+
 /** 聚合 OCR comments 的 severity/category；未知值原样计入（trim + 小写归一） */
 export function aggregateComments(comments: unknown): { severity: Counts; category: Counts } {
   const severity: Counts = {}
@@ -58,12 +68,12 @@ export function formatSeverityCounts(counts: Counts | null): string | null {
   return keys.map((k) => `${SEVERITY_LABEL[k] ?? k} ${counts[k]}`).join(" / ")
 }
 
-/** 类别文案：bug 1, security 2（按次数降序，仅 >0 项） */
+/** 类别文案：安全 1, 缺陷 2（按次数降序，仅 >0 项；未知键原样显示） */
 export function formatCategoryCounts(counts: Counts | null): string | null {
   if (!counts) return null
   const keys = Object.keys(counts)
     .filter((k) => counts[k] > 0)
     .sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))
   if (keys.length === 0) return null
-  return keys.map((k) => `${k} ${counts[k]}`).join(", ")
+  return keys.map((k) => `${CATEGORY_LABEL[k] ?? k} ${counts[k]}`).join(", ")
 }
