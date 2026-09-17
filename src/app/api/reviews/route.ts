@@ -14,15 +14,20 @@ export async function GET(request: Request) {
   const url = new URL(request.url)
   const from = url.searchParams.get("from") || ""
   const to = url.searchParams.get("to") || ""
+  const fromUtc = url.searchParams.get("fromUtc") || ""
+  const toUtc = url.searchParams.get("toUtc") || ""
   const author = url.searchParams.get("author") || ""
   const projectId = url.searchParams.get("projectId") || ""
   const status = url.searchParams.get("status") || ""
   const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 500)
 
   const db = getDb()
+  const validUtc = (v: string) => v && !Number.isNaN(Date.parse(v))
   const conditions = []
-  if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
-  if (to) conditions.push(lte(reviewRecords.createdAt, `${to}T23:59:59.999Z`))
+  if (validUtc(fromUtc)) conditions.push(gte(reviewRecords.createdAt, fromUtc))
+  else if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
+  if (validUtc(toUtc)) conditions.push(lte(reviewRecords.createdAt, toUtc))
+  else if (to) conditions.push(lte(reviewRecords.createdAt, `${to}T23:59:59.999Z`))
   if (author) {
     const pat = `%${author}%`
     const c = or(

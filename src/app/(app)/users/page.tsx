@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table"
 import { CreateUserButton } from "@/components/create-user-button"
 import { ToggleUserStatusButton } from "@/components/toggle-user-status-button"
+import { LocalTime } from "@/components/local-time"
 
 export const dynamic = "force-dynamic"
 
@@ -75,7 +76,9 @@ export default async function UsersPage() {
                     {u.status === "active" ? "启用" : "禁用"}
                   </Badge>
                 </TableCell>
-                <TableCell>{u.createdAt.slice(0, 10)}</TableCell>
+                <TableCell>
+                  <LocalTime utc={u.createdAt} dateOnly />
+                </TableCell>
                 <TableCell className="text-right">
                   <ToggleUserStatusButton
                     userId={u.id}

@@ -4,6 +4,7 @@ import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { LocalTime } from "@/components/local-time"
 import {
   Table,
   TableBody,
@@ -122,7 +123,9 @@ export default async function DashboardPage() {
                     </Badge>
                   </TableCell>
                   <TableCell>{r.commentsCount ?? "-"}</TableCell>
-                  <TableCell className="text-xs">{r.createdAt.replace("T", " ").slice(0, 19)}</TableCell>
+                  <TableCell className="text-xs">
+                    <LocalTime utc={r.createdAt} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

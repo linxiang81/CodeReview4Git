@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table"
 import { reportUrlPath } from "@/lib/notify"
 import { RetryButton } from "@/components/retry-button"
+import { LocalTime } from "@/components/local-time"
 import fs from "node:fs"
 import { redirect } from "next/navigation"
 
@@ -121,9 +122,9 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
                 <TableRow>
                   <TableHead>排队 / 开始 / 结束</TableHead>
                   <TableCell className="text-xs">
-                    {(record.queuedAt ?? "-").replace("T", " ").slice(0, 19)} /{" "}
-                    {(record.startedAt ?? "-").replace("T", " ").slice(0, 19)} /{" "}
-                    {(record.finishedAt ?? "-").replace("T", " ").slice(0, 19)}
+                    {record.queuedAt ? <LocalTime utc={record.queuedAt} /> : "-"} /{" "}
+                    {record.startedAt ? <LocalTime utc={record.startedAt} /> : "-"} /{" "}
+                    {record.finishedAt ? <LocalTime utc={record.finishedAt} /> : "-"}
                   </TableCell>
                 </TableRow>
               </TableBody>

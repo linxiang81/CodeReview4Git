@@ -7,6 +7,8 @@ import { getSessionUser } from "@/lib/auth"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { DateRangeFilter } from "@/components/date-range-filter"
+import { LocalTime } from "@/components/local-time"
 import {
   Table,
   TableBody,
@@ -42,14 +44,18 @@ export default async function ReviewsPage(props: {
   const sp = await props.searchParams
   const from = sp.from || ""
   const to = sp.to || ""
+  const fromUtc = sp.fromUtc || ""
+  const toUtc = sp.toUtc || ""
   const author = sp.author || ""
   const projectId = sp.projectId || ""
   const status = sp.status || ""
 
   const db = getDb()
   const conditions = []
-  if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
-  if (to) conditions.push(lte(reviewRecords.createdAt, `${to}T23:59:59.999Z`))
+  if (fromUtc) conditions.push(gte(reviewRecords.createdAt, fromUtc))
+  else if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
+  if (toUtc) conditions.push(lte(reviewRecords.createdAt, toUtc))
+  else if (to) conditions.push(lte(reviewRecords.createdAt, `${to}T23:59:59.999Z`))
   if (author) {
     const pat = `%${author}%`
     const authorCond = or(
@@ -116,14 +122,7 @@ export default async function ReviewsPage(props: {
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">审核记录</h1>
       <form className="flex flex-wrap items-end gap-3" method="get">
-        <div className="space-y-1">
-          <label className="text-xs text-muted-foreground" htmlFor="f-from">开始日期</label>
-          <Input id="f-from" type="date" name="from" defaultValue={from} className="h-9 w-40" />
-        </div>
-        <div className="space-y-1">
-          <label className="text-xs text-muted-foreground" htmlFor="f-to">结束日期</label>
-          <Input id="f-to" type="date" name="to" defaultValue={to} className="h-9 w-40" />
-        </div>
+        <DateRangeFilter from={from} to={to} fromUtc={fromUtc} toUtc={toUtc} />
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground" htmlFor="f-author">提交人（姓名/邮箱）</label>
           <Input id="f-author" name="author" placeholder="模糊匹配" defaultValue={author} className="h-9 w-44" />
@@ -220,7 +219,9 @@ export default async function ReviewsPage(props: {
                   </div>
                 </TableCell>
                 <TableCell>{r.commentsCount ?? "-"}</TableCell>
-                <TableCell className="text-xs">{r.createdAt.replace("T", " ").slice(0, 19)}</TableCell>
+                <TableCell className="text-xs">
+                  <LocalTime utc={r.createdAt} />
+                </TableCell>
                 <TableCell className="text-right">
                   <Button variant="outline" size="sm" asChild>
                     <Link href={`/reviews/${r.id}`}>查看</Link>
