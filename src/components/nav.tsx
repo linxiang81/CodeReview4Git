@@ -19,7 +19,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "仪表盘", icon: LayoutDashboard },
   { href: "/projects", label: "项目管理", icon: FolderGit2 },
   { href: "/reviews", label: "审核记录", icon: ClipboardList },
-  { href: "/reports", label: "工作报告", icon: CalendarRange },
+  { href: "/reports", label: "代码提交", icon: CalendarRange },
   { href: "/llm-configs", label: "LLM 配置", icon: Settings, adminOnly: true },
   { href: "/settings", label: "系统设置", icon: Settings, adminOnly: true },
   { href: "/users", label: "用户管理", icon: Users, adminOnly: true },

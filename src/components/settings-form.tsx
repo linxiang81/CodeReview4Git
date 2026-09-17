@@ -112,7 +112,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       </Card>
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">工作报告（周）</CardTitle>
+          <CardTitle className="text-base">代码提交（周）</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">

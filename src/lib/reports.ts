@@ -127,7 +127,7 @@ export async function pushRangeNotification(range: { mode: ReportMode } & DateRa
   ]
   const markdown = lines.join("\n")
   const text = markdown.replace(/\*\*/g, "")
-  await sendSystemNotification(`工作报告 ${report.label}`, markdown, text)
+  await sendSystemNotification(`代码提交 ${report.label}`, markdown, text)
   return report
 }
 

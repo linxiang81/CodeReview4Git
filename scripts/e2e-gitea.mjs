@@ -290,7 +290,7 @@ check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
 const expectUrl = dingMsgs.some((n) => n.body.includes("ocr-viewer/r/"))
 check("通知包含本站报告链接", expectUrl)
 
-// 场景 7：工作报告手动推送（临时指向 mock，结束后还原）
+// 场景 7：代码提交手动推送（临时指向 mock，结束后还原）
 const prevSettings = await (await fetch(`${SITE_URL}/api/settings`, { headers: { Cookie: cookie } })).json()
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
@@ -313,12 +313,12 @@ const notifyRes = await fetch(`${SITE_URL}/api/reports/notify`, {
   headers: { "Content-Type": "application/json", Cookie: cookie },
   body: JSON.stringify({ mode: "week", start: ymd(weekMonday), end: ymd(weekSunday) }),
 })
-check("工作报告手动推送", notifyRes.ok)
+check("代码提交手动推送", notifyRes.ok)
 const notifyData = await notifyRes.json()
-check("工作报告包含成员统计", notifyData.report?.authors?.length >= 0 && !!notifyData.report?.label)
+check("代码提交包含成员统计", notifyData.report?.authors?.length >= 0 && !!notifyData.report?.label)
 await new Promise((r) => setTimeout(r, 2000))
 const sysMsgs = notifications.filter((n) => n.url.startsWith("/system-ding"))
-check("工作报告推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
+check("代码提交推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
 // 还原真实系统渠道
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
