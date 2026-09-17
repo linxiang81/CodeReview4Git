@@ -61,10 +61,11 @@ export function buildReviewMessage(
   }
 }
 
+// 钉钉加签：sign = urlencode(base64(hmac_sha256(key=secret, msg=`${timestamp}\n${secret}`)))
 function hmacBase64Url(secret: string, timestamp: string): string {
   return crypto
-    .createHmac("sha256", `${timestamp}\n${secret}`)
-    .update("")
+    .createHmac("sha256", secret)
+    .update(`${timestamp}\n${secret}`)
     .digest("base64")
 }
 
