@@ -20,7 +20,11 @@ async function guard() {
 
 const patchSchema = z.object({
   name: z.string().min(1).max(64).optional(),
+  // gitUrl 不接受修改：仓库地址创建后锁定，改地址需删除重建
+  platform: z.enum(["gitea", "gitlab", "github"]).optional(),
+  apiBaseUrl: z.string().max(256).optional().nullable(),
   defaultBranch: z.string().optional().nullable(),
+  authType: z.enum(["https", "ssh"]).optional(),
   llmConfigId: z.number().int().positive().optional().nullable(),
   status: z.enum(["active", "disabled"]).optional(),
   username: z.string().optional().nullable(),
@@ -49,10 +53,13 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
-  const { name, defaultBranch, llmConfigId, status, username, password, sshKey } = parsed.data
+  const { name, platform, apiBaseUrl, defaultBranch, authType, llmConfigId, status, username, password, sshKey } = parsed.data
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
+  if (platform !== undefined) updates.platform = platform
+  if (apiBaseUrl !== undefined) updates.apiBaseUrl = apiBaseUrl
   if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch
+  if (authType !== undefined) updates.authType = authType
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
   if (username !== undefined) updates.usernameEnc = username ? encryptSecret(username) : null

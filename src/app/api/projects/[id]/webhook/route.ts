@@ -55,6 +55,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/projects/[id
   return NextResponse.json({
     registered: !!project.webhookPlatformId,
     platformHookId: project.webhookPlatformId,
-    callbackUrl: `${getBaseUrl()}/api/webhook/${projectId}?secret=<webhookSecret>`,
+    callbackUrl: project.webhookSecret
+      ? `${getBaseUrl()}/api/webhook/${projectId}?secret=${project.webhookSecret}`
+      : `${getBaseUrl()}/api/webhook/${projectId}`,
   })
 }

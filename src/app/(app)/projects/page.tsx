@@ -15,8 +15,9 @@ import {
 } from "@/components/ui/table"
 import { CreateProjectButton } from "@/components/create-project-button"
 import { ProjectActionButtons } from "@/components/project-action-buttons"
-import { NotifyChannelButton, WebhookRegisterButton } from "@/components/project-notify-channel"
+import { NotifyChannelButton } from "@/components/project-notify-channel"
 import { ManualReviewButton } from "@/components/manual-review-button"
+import { EditProjectButton } from "@/components/edit-project-button"
 import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
@@ -41,6 +42,8 @@ export default async function ProjectsPage(props: {
       slug: projects.slug,
       gitUrl: projects.gitUrl,
       platform: projects.platform,
+      apiBaseUrl: projects.apiBaseUrl,
+      defaultBranch: projects.defaultBranch,
       authType: projects.authType,
       status: projects.status,
       localPath: projects.localPath,
@@ -134,7 +137,10 @@ export default async function ProjectsPage(props: {
                 {isAdmin && (
                   <TableCell className="text-right">
                     <div className="flex flex-col items-end gap-1">
-                      <ProjectActionButtons projectId={p.id} />
+                      <div className="flex items-center gap-2">
+                        <EditProjectButton project={p} llmOptions={llmOptions} />
+                        <ProjectActionButtons projectId={p.id} />
+                      </div>
                       <div className="flex items-center gap-2">
                         <ManualReviewButton projectId={p.id} />
                         <NotifyChannelButton
@@ -150,7 +156,6 @@ export default async function ProjectsPage(props: {
                               : null
                           }
                         />
-                        <WebhookRegisterButton projectId={p.id} />
                       </div>
                     </div>
                   </TableCell>

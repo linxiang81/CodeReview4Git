@@ -123,31 +123,3 @@ export function NotifyChannelButton({
   )
 }
 
-export function WebhookRegisterButton({ projectId }: { projectId: number }) {
-  const router = useRouter()
-  const [loading, setLoading] = useState(false)
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={loading}
-      onClick={async () => {
-        setLoading(true)
-        try {
-          const res = await fetch(`/api/projects/${projectId}/webhook`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "register" }),
-          })
-          const data = await res.json()
-          if (data.ok) router.refresh()
-          else alert(data.message ?? "注册失败")
-        } finally {
-          setLoading(false)
-        }
-      }}
-    >
-      重注册 webhook
-    </Button>
-  )
-}
