@@ -83,6 +83,17 @@ async function postJson(url: string, body: unknown, timeoutMs = 15000): Promise<
   }
 }
 
+function maskTarget(url: string): string {
+  try {
+    const u = new URL(url)
+    const tokenParam = u.searchParams.get("access_token")
+    const tail = tokenParam ? tokenParam.slice(-6) : u.pathname.slice(-12)
+    return `${u.host}${u.pathname}…${tail}`
+  } catch {
+    return "(unparsable)"
+  }
+}
+
 export async function sendDingtalk(
   webhookUrl: string,
   secret: string | null,
@@ -100,6 +111,7 @@ export async function sendDingtalk(
     msgtype: "markdown",
     markdown: { title, text: `${title}\n\n${markdown}` },
   })
+  console.log(`[notify:dingtalk] → ${maskTarget(webhookUrl)}: HTTP ${r.status}`)
   if (!r.ok) return { ok: false, message: `钉钉推送失败 HTTP ${r.status}: ${r.text}` }
   const data = JSON.parse(r.text || "{}") as { errcode?: number; errmsg?: string }
   if (data.errcode !== 0) return { ok: false, message: `钉钉推送失败: ${data.errmsg ?? r.text}` }
@@ -126,6 +138,7 @@ export async function sendFeishu(
     }
   }
   const r = await postJson(webhookUrl, body)
+  console.log(`[notify:feishu] → ${maskTarget(webhookUrl)}: HTTP ${r.status}`)
   if (!r.ok) return { ok: false, message: `飞书推送失败 HTTP ${r.status}: ${r.text}` }
   const data = JSON.parse(r.text || "{}") as { code?: number; msg?: string }
   if (data.code !== 0) return { ok: false, message: `飞书推送失败: ${data.msg ?? r.text}` }
