@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
-import { decryptSecret } from "@/lib/crypto"
+import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
 import { runGit, fetchProject } from "@/lib/git"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
@@ -233,8 +233,8 @@ async function runReview(
     }
   }
 
-  // LLM 配置
-  let llmEnv: Record<string, string> = {}
+  // LLM 配置：将站点配置 upsert 为全局 OCR 配置中的独立 provider，并用 --provider/--model 选用
+  let provider: string | null = null
   let llmModelName: string | null = null
   if (project.llmConfigId) {
     const llm = db.select().from(llmConfigs).where(eq(llmConfigs.id, project.llmConfigId)).get()
@@ -243,12 +243,20 @@ async function runReview(
         markFailed(recordId, `项目所选 LLM 配置「${llm.name}」已停用`)
         return
       }
-      llmModelName = llm.modelName
-      llmEnv = {
-        OCR_LLM_URL: llm.baseUrl,
-        OCR_LLM_TOKEN: decryptSecret(llm.apiKeyEnc),
-        OCR_LLM_MODEL: llm.modelName,
+      try {
+        ensureSiteProvider({
+          id: llm.id,
+          name: llm.name,
+          baseUrl: llm.baseUrl,
+          apiKeyEnc: llm.apiKeyEnc,
+          modelName: llm.modelName,
+        })
+      } catch (e) {
+        markFailed(recordId, `写入 OCR 全局配置失败: ${(e as Error).message}`)
+        return
       }
+      provider = providerNameFor(llm.id)
+      llmModelName = llm.modelName
     } else {
       markFailed(recordId, "项目所选 LLM 配置不存在")
       return
@@ -300,13 +308,14 @@ async function runReview(
     markFailed(recordId, "缺少审核范围（from/to 或 commit）")
     return
   }
-  // 模型单次覆盖：全局 config 的 custom_providers.model 优先级高于 OCR_LLM_MODEL 环境变量，
-  // 必须用 --model 显式指定才能让「项目级 LLM 配置」的模型切换生效
-  args.push("--model", llmModelName)
+  // 模型与 provider 单次覆盖：全局 config 的 custom_providers.model 优先级高于
+  // OCR_LLM_MODEL/TOKEN 环境变量（实测），必须显式 --provider/--model 才能让
+  // 「项目级 LLM 配置」（不同 Key/URL/模型）真实生效
+  args.push("--provider", provider, "--model", llmModelName)
 
   const beforeSessions = listSessionFiles(project.localPath)
   const startedAt = Date.now()
-  const result = await spawnOcr(args, llmEnv, timeoutMin)
+  const result = await spawnOcr(args, timeoutMin)
   const elapsed = Date.now() - startedAt
 
   if (result.timedOut) {
@@ -432,11 +441,11 @@ async function resolveLocalRef(localPath: string, ref: string): Promise<string |
   return null
 }
 
-function spawnOcr(args: string[], llmEnv: Record<string, string>, timeoutMin: number): Promise<OcrResult> {
+function spawnOcr(args: string[], timeoutMin: number): Promise<OcrResult> {
   return new Promise((resolve) => {
     const child = spawn("ocr", args, {
       shell: process.platform === "win32",
-      env: { ...process.env, ...llmEnv },
+      env: { ...process.env },
       windowsHide: true,
     })
     let stdout = ""
