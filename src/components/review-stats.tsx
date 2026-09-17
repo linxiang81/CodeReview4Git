@@ -14,6 +14,8 @@ function severityVariant(key: string): "default" | "secondary" | "destructive" |
   return "outline"
 }
 
+export { severityVariant }
+
 /** 审核列表评论数旁的高/中/低小徽标；无统计时不渲染 */
 export function SeverityBadges({ raw }: { raw: string | null }) {
   const counts = parseCountsJson(raw)

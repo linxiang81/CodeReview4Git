@@ -109,3 +109,35 @@
     font-family: var(--font-sans), system-ui, sans-serif;
   }
 }
+
+/* shiki 双主题：默认浅色，.dark 覆盖为深色变量 */
+.report-code .shiki,
+.report-code .shiki span {
+  color: var(--shiki-light);
+}
+.dark .report-code .shiki,
+.dark .report-code .shiki span {
+  color: var(--shiki-dark);
+}
+.report-code .shiki {
+  background-color: var(--shiki-light-bg);
+}
+.dark .report-code .shiki {
+  background-color: var(--shiki-dark-bg);
+}
+
+/* shiki 行号 */
+.report-code .shiki code {
+  counter-reset: line;
+}
+.report-code .shiki .line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 1.5rem;
+  margin-right: 1rem;
+  text-align: right;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+  user-select: none;
+}

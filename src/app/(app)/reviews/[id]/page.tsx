@@ -2,6 +2,10 @@ import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
+import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
+import { highlight } from "@/components/shiki-code"
+import { ReportComments, type RenderedGroup } from "@/components/report-comments"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -9,10 +13,8 @@ import {
   TableBody,
   TableCell,
   TableHead,
-  TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { reportUrlPath } from "@/lib/notify"
 import { RetryButton } from "@/components/retry-button"
 import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
@@ -20,6 +22,24 @@ import fs from "node:fs"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
+
+function formatMs(ms: number): string {
+  const s = Math.round(ms / 1000)
+  return s >= 60 ? `${Math.floor(s / 60)}m${s % 60}s` : `${s}s`
+}
+
+function formatTokens(n: number | null): string {
+  return n == null ? "-" : n.toLocaleString("zh-CN")
+}
+
+function StatItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-sm font-medium">{value}</p>
+    </div>
+  )
+}
 
 export default async function ReviewDetailPage(props: { params: Promise<{ id: string }> }) {
   const me = await getSessionUser()
@@ -33,32 +53,39 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
   }
   const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
 
-  let outputSummary: { status?: string; message?: string; comments?: number; token?: number } | null = null
+  let detail: ReportDetail | null = null
   if (record.reportPath) {
     try {
-      const fs = await import("node:fs")
-      const parsed = JSON.parse(fs.readFileSync(record.reportPath, "utf8"))
-      outputSummary = {
-        status: parsed.status,
-        message: parsed.message,
-        comments: parsed.summary?.comments,
-        token: parsed.summary?.total_tokens,
-      }
+      detail = parseReportDetail(JSON.parse(fs.readFileSync(record.reportPath, "utf8")))
     } catch {
-      outputSummary = null
+      detail = null
     }
   }
 
-  const reportUrl = project ? reportUrlPath(record, project) : null
-
-  let rawOutput = "（无原始输出）"
-  if (record.reportPath) {
-    try {
-      rawOutput = fs.readFileSync(record.reportPath, "utf8")
-    } catch {
-      rawOutput = "（无原始输出）"
-    }
+  let groups: RenderedGroup[] = []
+  if (detail) {
+    groups = await Promise.all(
+      detail.groups.map(async (g) => ({
+        path: g.path,
+        comments: await Promise.all(
+          g.comments.map(async (c) => ({
+            ...c,
+            existingHtml: c.existingCode
+              ? await highlight(c.existingCode, c.path).catch(() => null)
+              : null,
+            suggestionHtml: c.suggestionCode
+              ? await highlight(c.suggestionCode, c.path).catch(() => null)
+              : null,
+          })),
+        ),
+      })),
+    )
   }
+
+  const severityCounts: Counts | null = detail?.severityCounts ?? parseCountsJson(record.severityCounts)
+  const categoryCounts: Counts | null = detail?.categoryCounts ?? parseCountsJson(record.categoryCounts)
+  const hasReport = record.status === "success" && detail !== null
+
   const statusLabel: Record<string, string> = {
     queued: "排队中",
     running: "审核中",
@@ -75,105 +102,144 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
           {statusLabel[record.status] ?? record.status}
         </Badge>
       </h1>
-      <div className="grid gap-4 md:grid-cols-2">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">基本信息</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Table>
+            <TableBody>
+              <TableRow>
+                <TableHead className="w-32">项目</TableHead>
+                <TableCell>{project?.name ?? record.projectId}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>触发方式</TableHead>
+                <TableCell>{record.triggerType}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>分支</TableHead>
+                <TableCell>{record.branch ?? "-"}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>范围</TableHead>
+                <TableCell className="font-mono text-xs">
+                  {record.commitSha ?? `${record.fromRef ?? "-"} → ${record.toRef ?? "-"}`}
+                </TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>提交人</TableHead>
+                <TableCell>
+                  {record.mainAuthorName ?? "-"}
+                  {record.mainAuthorEmail ? ` (${record.mainAuthorEmail})` : ""}
+                </TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>评论数</TableHead>
+                <TableCell>{record.commentsCount ?? "-"}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>Session</TableHead>
+                <TableCell className="font-mono text-xs">{record.ocrSessionUuid ?? "-"}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>重试来源</TableHead>
+                <TableCell>{record.retryOfId ? `#${record.retryOfId}` : "-"}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>排队 / 开始 / 结束</TableHead>
+                <TableCell className="text-xs">
+                  {record.queuedAt ? <LocalTime utc={record.queuedAt} /> : "-"} /{" "}
+                  {record.startedAt ? <LocalTime utc={record.startedAt} /> : "-"} /{" "}
+                  {record.finishedAt ? <LocalTime utc={record.finishedAt} /> : "-"}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+          {record.status === "failed" && record.errorMessage && (
+            <p className="text-sm text-destructive">失败原因: {record.errorMessage}</p>
+          )}
+          {record.status === "skipped" && record.skipReason && (
+            <p className="text-sm text-muted-foreground">跳过原因: {record.skipReason}</p>
+          )}
+          {!hasReport && (
+            <StatsSummary
+              severityRaw={severityCounts ? JSON.stringify(severityCounts) : null}
+              categoryRaw={categoryCounts ? JSON.stringify(categoryCounts) : null}
+            />
+          )}
+          {record.reportPath && !detail && (
+            <p className="text-sm text-muted-foreground">报告数据不可用</p>
+          )}
+          {(record.status === "failed" || record.status === "skipped") && (
+            <RetryButton recordId={record.id} />
+          )}
+        </CardContent>
+      </Card>
+
+      {hasReport && detail && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">基本信息</CardTitle>
+            <CardTitle className="text-base">审核报告</CardTitle>
           </CardHeader>
-          <CardContent>
-            <Table>
-              <TableBody>
-                <TableRow>
-                  <TableHead className="w-32">项目</TableHead>
-                  <TableCell>{project?.name ?? record.projectId}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>触发方式</TableHead>
-                  <TableCell>{record.triggerType}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>分支</TableHead>
-                  <TableCell>{record.branch ?? "-"}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>范围</TableHead>
-                  <TableCell className="font-mono text-xs">
-                    {record.commitSha ?? `${record.fromRef ?? "-"} → ${record.toRef ?? "-"}`}
-                  </TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>提交人</TableHead>
-                  <TableCell>
-                    {record.mainAuthorName ?? "-"}
-                    {record.mainAuthorEmail ? ` (${record.mainAuthorEmail})` : ""}
-                  </TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>评论数</TableHead>
-                  <TableCell>{record.commentsCount ?? "-"}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>Session</TableHead>
-                  <TableCell className="font-mono text-xs">{record.ocrSessionUuid ?? "-"}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>重试来源</TableHead>
-                  <TableCell>{record.retryOfId ? `#${record.retryOfId}` : "-"}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableHead>排队 / 开始 / 结束</TableHead>
-                  <TableCell className="text-xs">
-                    {record.queuedAt ? <LocalTime utc={record.queuedAt} /> : "-"} /{" "}
-                    {record.startedAt ? <LocalTime utc={record.startedAt} /> : "-"} /{" "}
-                    {record.finishedAt ? <LocalTime utc={record.finishedAt} /> : "-"}
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">结果</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {record.status === "success" && reportUrl && (
-              <a href={reportUrl} className="text-sm font-medium text-primary underline" target="_blank" rel="noreferrer">
-                打开审核报告
-              </a>
+          <CardContent className="space-y-6">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatItem label="模型" value={detail.meta.model ?? "-"} />
+              <StatItem
+                label="耗时"
+                value={detail.tokens.elapsed ?? (detail.summary.elapsedMs ? formatMs(detail.summary.elapsedMs) : "-")}
+              />
+              <StatItem label="审核文件" value={String(detail.summary.filesReviewed ?? "-")} />
+              <StatItem label="工具调用" value={String(detail.summary.toolCallsTotal ?? "-")} />
+            </div>
+            {detail.meta.message && (
+              <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">{detail.meta.message}</p>
             )}
-            {record.status === "skipped" && record.skipReason && (
-              <p className="text-sm text-muted-foreground">跳过原因: {record.skipReason}</p>
-            )}
-            {record.status === "failed" && record.errorMessage && (
-              <p className="text-sm text-destructive">失败原因: {record.errorMessage}</p>
-            )}
-            {outputSummary && (
-              <div className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <p>OCR 状态: {outputSummary.status ?? "-"}</p>
-                <p>{outputSummary.message ?? ""}</p>
-                <p>
-                  评论 {outputSummary.comments ?? 0} 条 · tokens {outputSummary.token ?? 0}
-                </p>
+            {detail.coverage && (
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <StatItem label="已选文件" value={String(detail.coverage.selected)} />
+                <StatItem label="完成" value={String(detail.coverage.completed)} />
+                <StatItem label="复用" value={String(detail.coverage.reused)} />
+                <StatItem label="失败" value={String(detail.coverage.failed)} />
+                <StatItem label="豁免" value={String(detail.coverage.waived)} />
               </div>
             )}
-            <StatsSummary severityRaw={record.severityCounts} categoryRaw={record.categoryCounts} />
-            <RawOutput raw={rawOutput} />
-            {(record.status === "failed" || record.status === "skipped") && (
-              <RetryButton recordId={record.id} />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatItem label="输入 Tokens" value={formatTokens(detail.tokens.input)} />
+              <StatItem label="输出 Tokens" value={formatTokens(detail.tokens.output)} />
+              <StatItem label="缓存读取 Tokens" value={formatTokens(detail.tokens.cacheRead)} />
+              <StatItem label="合计 Tokens" value={formatTokens(detail.tokens.total)} />
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium">评论 ({detail.comments.length})</h3>
+              {detail.comments.length === 0 ? (
+                <p className="text-sm text-muted-foreground">无评论</p>
+              ) : (
+                <ReportComments
+                  groups={groups}
+                  severityCounts={severityCounts ?? {}}
+                  categoryCounts={categoryCounts ?? {}}
+                />
+              )}
+            </div>
+            {detail.files.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-sm font-medium">文件清单 ({detail.files.length})</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {detail.files.map((f) => (
+                    <span
+                      key={f}
+                      className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+                    >
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              </div>
             )}
           </CardContent>
         </Card>
-      </div>
+      )}
     </div>
-  )
-}
-
-function RawOutput({ raw }: { raw: string }) {
-  return (
-    <details className="w-full">
-      <summary className="cursor-pointer text-sm text-muted-foreground">原始 OCR 输出</summary>
-      <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">{raw}</pre>
-    </details>
   )
 }
