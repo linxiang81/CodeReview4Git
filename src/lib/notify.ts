@@ -12,12 +12,17 @@ function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : "-"
 }
 
-export function buildReportUrl(record: typeof reviewRecords.$inferSelect, project: typeof projects.$inferSelect): string {
-  const base = getBaseUrl()
+/** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / ngrok 等任意域名） */
+export function reportUrlPath(record: typeof reviewRecords.$inferSelect, project: typeof projects.$inferSelect): string {
   if (record.status === "success" && record.ocrSessionUuid) {
-    return `${base}/ocr-viewer/r/${pathToRepoDir(project.localPath ?? project.slug)}/${record.ocrSessionUuid}`
+    return `/ocr-viewer/r/${pathToRepoDir(project.localPath ?? project.slug)}/${record.ocrSessionUuid}`
   }
-  return `${base}/reviews/${record.id}`
+  return `/reviews/${record.id}`
+}
+
+/** 绝对链接：仅用于 IM 推送消息（钉钉/飞书需要完整 URL） */
+export function buildReportUrl(record: typeof reviewRecords.$inferSelect, project: typeof projects.$inferSelect): string {
+  return `${getBaseUrl()}${reportUrlPath(record, project)}`
 }
 
 export function buildReviewMessage(

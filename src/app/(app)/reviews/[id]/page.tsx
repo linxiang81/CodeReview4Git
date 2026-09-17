@@ -12,7 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { buildReportUrl } from "@/lib/notify"
+import { reportUrlPath } from "@/lib/notify"
 import { RetryButton } from "@/components/retry-button"
 import fs from "node:fs"
 import { redirect } from "next/navigation"
@@ -47,7 +47,7 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
     }
   }
 
-  const reportUrl = project ? buildReportUrl(record, project) : null
+  const reportUrl = project ? reportUrlPath(record, project) : null
 
   let rawOutput = "（无原始输出）"
   if (record.reportPath) {
