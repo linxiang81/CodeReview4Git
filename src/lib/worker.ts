@@ -235,6 +235,7 @@ async function runReview(
 
   // LLM 配置
   let llmEnv: Record<string, string> = {}
+  let llmModelName: string | null = null
   if (project.llmConfigId) {
     const llm = db.select().from(llmConfigs).where(eq(llmConfigs.id, project.llmConfigId)).get()
     if (llm) {
@@ -242,6 +243,7 @@ async function runReview(
         markFailed(recordId, `项目所选 LLM 配置「${llm.name}」已停用`)
         return
       }
+      llmModelName = llm.modelName
       llmEnv = {
         OCR_LLM_URL: llm.baseUrl,
         OCR_LLM_TOKEN: decryptSecret(llm.apiKeyEnc),
@@ -298,6 +300,9 @@ async function runReview(
     markFailed(recordId, "缺少审核范围（from/to 或 commit）")
     return
   }
+  // 模型单次覆盖：全局 config 的 custom_providers.model 优先级高于 OCR_LLM_MODEL 环境变量，
+  // 必须用 --model 显式指定才能让「项目级 LLM 配置」的模型切换生效
+  args.push("--model", llmModelName)
 
   const beforeSessions = listSessionFiles(project.localPath)
   const startedAt = Date.now()
