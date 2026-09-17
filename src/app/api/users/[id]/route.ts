@@ -4,6 +4,7 @@ import { z } from "zod"
 import { getDb } from "@/db"
 import { users } from "@/db/schema"
 import { requireAdmin, AuthError, revokeUserSessions, hashPassword } from "@/lib/auth"
+import { generateRandomPassword } from "@/lib/password"
 
 async function guard() {
   try {
@@ -18,6 +19,8 @@ async function guard() {
 const patchSchema = z.object({
   status: z.enum(["active", "disabled"]).optional(),
   password: z.string().min(8).max(72).optional(),
+  resetPassword: z.boolean().optional(),
+  confirmUsername: z.string().optional(),
 })
 
 export async function PATCH(request: Request, ctx: RouteContext<"/api/users/[id]">) {
@@ -42,7 +45,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/users/[id]
   const target = db.select().from(users).where(eq(users.id, userId)).get()
   if (!target) return NextResponse.json({ error: "用户不存在" }, { status: 404 })
 
-  const { status, password } = parsed.data
+  const { status, password, resetPassword, confirmUsername } = parsed.data
   if (target.role === "admin" && status === "disabled") {
     const admins = db.select().from(users).where(eq(users.role, "admin")).all()
     const activeAdmins = admins.filter((a) => a.status === "active")
@@ -60,6 +63,19 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/users/[id]
       .where(eq(users.id, userId))
       .run()
     revokeUserSessions(userId)
+  }
+  if (resetPassword) {
+    // 服务端二次校验：确认用户名必须与目标完全一致
+    if (!confirmUsername || confirmUsername !== target.username) {
+      return NextResponse.json({ error: "确认用户名与目标用户不一致" }, { status: 400 })
+    }
+    const newPassword = generateRandomPassword()
+    db.update(users)
+      .set({ passwordHash: hashPassword(newPassword), mustChangePassword: true })
+      .where(eq(users.id, userId))
+      .run()
+    revokeUserSessions(userId)
+    return NextResponse.json({ ok: true, password: newPassword })
   }
   return NextResponse.json({ ok: true })
 }

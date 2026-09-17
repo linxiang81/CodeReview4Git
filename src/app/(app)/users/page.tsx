@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table"
 import { CreateUserButton } from "@/components/create-user-button"
 import { ToggleUserStatusButton } from "@/components/toggle-user-status-button"
+import { ResetUserPasswordButton } from "@/components/reset-user-password-button"
 import { LocalTime } from "@/components/local-time"
 import { Pagination } from "@/components/pagination"
 
@@ -97,11 +98,14 @@ export default async function UsersPage(props: {
                   <LocalTime utc={u.createdAt} dateOnly />
                 </TableCell>
                 <TableCell className="text-right">
-                  <ToggleUserStatusButton
-                    userId={u.id}
-                    status={u.status}
-                    disabled={u.role === "admin" && u.status === "active" && activeAdmins <= 1}
-                  />
+                  <div className="inline-flex items-center gap-2">
+                    <ResetUserPasswordButton userId={u.id} username={u.username} disabled={u.id === me.id} />
+                    <ToggleUserStatusButton
+                      userId={u.id}
+                      status={u.status}
+                      disabled={u.role === "admin" && u.status === "active" && activeAdmins <= 1}
+                    />
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
