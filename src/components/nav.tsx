@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import {
   LayoutDashboard,
   FolderGit2,
@@ -9,11 +9,9 @@ import {
   CalendarRange,
   Settings,
   Users,
-  LogOut,
-  KeyRound,
+  UserRound,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
 
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean }
 
@@ -25,6 +23,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/llm-configs", label: "LLM 配置", icon: Settings, adminOnly: true },
   { href: "/settings", label: "系统设置", icon: Settings, adminOnly: true },
   { href: "/users", label: "用户管理", icon: Users, adminOnly: true },
+  { href: "/profile", label: "个人设置", icon: UserRound },
 ]
 
 export function SidebarNav({ isAdmin }: { isAdmin: boolean }) {
@@ -49,31 +48,5 @@ export function SidebarNav({ isAdmin }: { isAdmin: boolean }) {
         )
       })}
     </nav>
-  )
-}
-
-export function LogoutButton() {
-  const router = useRouter()
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" })
-    router.push("/login")
-    router.refresh()
-  }
-  return (
-    <Button variant="ghost" size="sm" onClick={logout} className="gap-2">
-      <LogOut className="size-4" />
-      退出登录
-    </Button>
-  )
-}
-
-export function ChangePasswordLink() {
-  return (
-    <Button variant="ghost" size="sm" asChild className="gap-2">
-      <Link href="/change-password">
-        <KeyRound className="size-4" />
-        修改密码
-      </Link>
-    </Button>
   )
 }
