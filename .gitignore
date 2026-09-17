@@ -16,6 +16,8 @@ build/
 docs/test-environments.md
 # 本地核对清单
 need_verify.md
+# E2E 本地凭据（不入库）
+scripts/e2e-env.local.json
 
 # 日志
 *.log

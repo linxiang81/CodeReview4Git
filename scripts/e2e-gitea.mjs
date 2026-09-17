@@ -1,5 +1,6 @@
 // Gitea E2E 全链路自测脚本
-// 前置：站点运行于 SITE_URL（默认 http://localhost:3000），Gitea 运行于 GITEA_URL，OCR viewer 可由站点自动拉起
+// 配置来源（优先级从高到低）：环境变量 > scripts/e2e-env.local.json（gitignored，含敏感值不入库）
+// 必填键：giteaToken、sitePassword、llmBaseUrl、llmApiKey；其余有合理默认。
 // 用法：node scripts/e2e-gitea.mjs [--keep]
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -7,12 +8,29 @@ import path from "node:path"
 import http from "node:http"
 import os from "node:os"
 
-const GITEA_URL = process.env.GITEA_URL || "http://localhost:3033"
-const GITEA_TOKEN = process.env.GITEA_TOKEN || "REDACTED"
-const GITEA_USER = process.env.GITEA_USER || "apptest"
-const SITE_URL = process.env.SITE_URL || "http://localhost:3000"
-const SITE_ADMIN = process.env.SITE_ADMIN || "admin"
-const SITE_PASS = process.env.SITE_PASS || "REDACTED"
+const localCfgPath = path.join(import.meta.dirname, "e2e-env.local.json")
+const localCfg = fs.existsSync(localCfgPath)
+  ? JSON.parse(fs.readFileSync(localCfgPath, "utf8"))
+  : {}
+
+function cfg(key, envName, fallback) {
+  const v = process.env[envName] ?? localCfg[key] ?? fallback
+  if (v === undefined) {
+    console.error(`缺少配置项: ${key}（环境变量 ${envName}，或 ${path.basename(localCfgPath)}）`)
+    process.exit(1)
+  }
+  return v
+}
+
+const GITEA_URL = cfg("giteaUrl", "GITEA_URL", "http://localhost:3033")
+const GITEA_TOKEN = cfg("giteaToken", "GITEA_TOKEN")
+const GITEA_USER = cfg("giteaUser", "GITEA_USER", "apptest")
+const SITE_URL = cfg("siteUrl", "SITE_URL", "http://localhost:3000")
+const SITE_ADMIN = cfg("siteAdmin", "SITE_ADMIN", "admin")
+const SITE_PASS = cfg("sitePassword", "SITE_PASS")
+const LLM_BASE_URL = cfg("llmBaseUrl", "E2E_LLM_URL")
+const LLM_API_KEY = cfg("llmApiKey", "E2E_LLM_KEY")
+const LLM_MODEL = cfg("llmModel", "E2E_LLM_MODEL", "minimax-cn/MiniMax-M2.7")
 const REPO_NAME = process.env.E2E_REPO || "e2e-demo"
 const KEEP = process.argv.includes("--keep")
 const TIMEOUT_PUSH = 6 * 60 * 1000
@@ -79,9 +97,9 @@ if (!llmId) {
     headers: { "Content-Type": "application/json", Cookie: cookie },
     body: JSON.stringify({
       name: "e2e-llm",
-      baseUrl: process.env.E2E_LLM_URL || "https://llm.example.com/v1",
-      apiKey: process.env.E2E_LLM_KEY || "sk-563c799b28e80381-7xlue9-297c8d1e",
-      modelName: process.env.E2E_LLM_MODEL || "minimax-cn/MiniMax-M2.7",
+      baseUrl: LLM_BASE_URL,
+      apiKey: LLM_API_KEY,
+      modelName: LLM_MODEL,
       enabled: true,
     }),
   })
@@ -272,19 +290,32 @@ check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
 const expectUrl = dingMsgs.some((n) => n.body.includes("ocr-viewer/r/"))
 check("通知包含本站报告链接", expectUrl)
 
-// 场景 7：周报手动触发 + 系统渠道推送
+// 场景 7：周报手动触发 + 系统渠道推送（临时指向 mock，结束后还原）
+const prevSettings = await (await fetch(`${SITE_URL}/api/settings`, { headers: { Cookie: cookie } })).json()
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
   headers: { "Content-Type": "application/json", Cookie: cookie },
-  body: JSON.stringify({ systemDingtalkUrl: "http://127.0.0.1:9899/system-ding" }),
+  body: JSON.stringify({
+    systemDingtalkUrl: "http://127.0.0.1:9899/system-ding",
+    systemDingtalkSecret: "",
+  }),
 })
 const weeklyRes = await fetch(`${SITE_URL}/api/weekly/generate`, { method: "POST", headers: { Cookie: cookie } })
 check("周报手动生成", weeklyRes.ok)
 const weeklyData = await weeklyRes.json()
 check("周报包含成员统计", weeklyData.report?.authors?.length >= 0 && !!weeklyData.report?.label)
 await new Promise((r) => setTimeout(r, 2000))
-const sysMsgs = notifications.filter((n) => n.url === "/system-ding")
+const sysMsgs = notifications.filter((n) => n.url.startsWith("/system-ding"))
 check("周报推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
+// 还原真实系统渠道
+await fetch(`${SITE_URL}/api/settings`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({
+    systemDingtalkUrl: prevSettings.settings?.systemDingtalkUrl || "",
+    systemDingtalkSecret: prevSettings.settings?.systemDingtalkSecret || "",
+  }),
+})
 
 // 清理
 mockServer.close()

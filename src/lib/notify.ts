@@ -93,7 +93,8 @@ export async function sendDingtalk(
   if (secret) {
     const ts = Date.now().toString()
     const sign = encodeURIComponent(hmacBase64Url(secret, ts))
-    url += `&timestamp=${ts}&sign=${sign}`
+    const sep = url.includes("?") ? "&" : "?"
+    url += `${sep}timestamp=${ts}&sign=${sign}`
   }
   const r = await postJson(url, {
     msgtype: "markdown",
