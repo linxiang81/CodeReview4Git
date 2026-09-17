@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 站点克隆的项目仓库（含第三方源码），不参与本站 lint/构建
+    "data/**",
   ]),
 ]);
 
