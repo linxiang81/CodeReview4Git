@@ -24,7 +24,7 @@ export async function GET() {
 
 const createSchema = z.object({
   name: z.string().min(1).max(64),
-  gitUrl: z.string().url(),
+  gitUrl: z.string().min(1).max(512),
   authType: z.enum(["https", "ssh"]),
   username: z.string().optional().nullable(),
   password: z.string().optional().nullable(),
@@ -56,6 +56,16 @@ export async function POST(request: Request) {
     )
   }
   const data = parsed.data
+  // HTTPS 必须是 http(s) URL；SSH 允许 ssh:// URL 或 scp 形式（git@host:path）
+  if (data.authType === "https" && !/^https?:\/\/.+/.test(data.gitUrl)) {
+    return NextResponse.json({ error: "HTTPS 认证的仓库地址必须以 http(s):// 开头" }, { status: 400 })
+  }
+  if (data.authType === "ssh" && !/^(ssh:\/\/.+|[^@\s]+@[^:\s]+:.+)$/.test(data.gitUrl)) {
+    return NextResponse.json(
+      { error: "SSH 仓库地址需为 git@host:path 或 ssh://URL 形式" },
+      { status: 400 },
+    )
+  }
   if (data.authType === "https" && !data.password) {
     return NextResponse.json({ error: "HTTPS 认证需要填写密码或 token" }, { status: 400 })
   }
