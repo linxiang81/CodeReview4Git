@@ -82,7 +82,21 @@ function hookApiPath(project: ProjectRow, hookId?: number): string | null {
     const p = `${base}/api/v4/projects/${encodeURIComponent(`${or.owner}/${or.repo}`)}/hooks`
     return hookId ? `${p}/${hookId}` : p
   }
-  const p = `${base}/api/v3/repos/${or.owner}/${or.repo}/hooks`
+  // github：github.com 的 REST API 在 api.github.com 且无 /api/v3 前缀；
+  // GPE（自托管）为 https://<host>/api/v3/...。apiBaseUrl 兼容两种填法。
+  let ghBase = base
+  try {
+    const host = new URL(base).hostname
+    if (host === "github.com" || host === "www.github.com" || host === "api.github.com") {
+      ghBase = "https://api.github.com"
+      const p = `${ghBase}/repos/${or.owner}/${or.repo}/hooks`
+      return hookId ? `${p}/${hookId}` : p
+    }
+  } catch {
+    return null
+  }
+  const cleanBase = ghBase.replace(/\/api\/v3$/, "")
+  const p = `${cleanBase}/api/v3/repos/${or.owner}/${or.repo}/hooks`
   return hookId ? `${p}/${hookId}` : p
 }
 
