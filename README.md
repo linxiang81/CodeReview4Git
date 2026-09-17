@@ -10,8 +10,8 @@
 - **串行队列**：SQLite 表驱动 FIFO 单 worker；单次审核超时可配（默认 120 分钟）超时终止；服务重启时中断记录标记失败可重试
 - **手工审核**：分支比较（merge-base 语义：基准 from / 目标 to）与 commit 对比
 - **报告展示**：`/ocr-viewer/*` 反代 OCR Viewer（localhost:5483），强制登录校验，浏览器无感访问
-- **通知**：项目级钉钉/飞书机器人（支持加签）收审核结果；系统级渠道收周报与 LLM 失效告警
-- **周报**：node-cron（默认每周日 23:00）聚合 push 事件，按「姓名+邮箱」统计提交/推送次数，页面可查历史
+- **通知**：项目级钉钉/飞书机器人（支持加签）收审核结果；系统级渠道收工作报告与 LLM 失效告警
+- **工作报告**：`/reports` 实时聚合 push 事件，支持周 / 月 / 自定义起止日期查询，按「姓名+邮箱」统计提交/推送次数；node-cron（默认每周日 23:00）按设置项「推送内容周期」（本周 / 上一周，仅影响定时推送）推送系统级通知，页面亦可手动推送当前查看周期
 - **多用户**：admin / user 双角色；admin 首启自动生成随机密码打印到控制台，首登强制改密；禁用用户即时吊销会话
 
 ## 技术栈
@@ -52,7 +52,7 @@ npm run build
 npm start          # 通过自定义 Node server 启动（默认端口 3000，PORT 可覆盖）
 ```
 
-首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、探测并拉起 OCR Viewer（端口 5483，即 `--addr :5483`）、启动审核 worker 与周报 cron。
+首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、探测并拉起 OCR Viewer（端口 5483，即 `--addr :5483`）、启动审核 worker 与工作报告 cron。
 
 ### Gitea/GitLab Webhook 注意事项
 
@@ -73,20 +73,20 @@ node scripts/e2e-gitea.mjs
 # 可用环境变量覆盖：GITEA_URL / GITEA_TOKEN / GITEA_USER / SITE_URL / SITE_ADMIN / SITE_PASS / E2E_REPO
 ```
 
-脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 反代报告页 → 通知内容 → 手动分支比较 → 周报生成与推送。
+脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 反代报告页 → 通知内容 → 手动分支比较 → 工作报告手动推送。
 
 ## 项目结构
 
 ```
 src/
   app/
-    (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 周报 / LLM 配置 / 设置 / 用户
-    api/              # REST API（auth、projects、reviews、webhook、settings、weekly…）
+    (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 工作报告 / LLM 配置 / 设置 / 用户
+    api/              # REST API（auth、projects、reviews、webhook、settings、reports…）
     ocr-viewer/       # OCR Viewer 反代（含 /r/* 与 /static/* 同路径反代）
     login|change-password/
   components/         # UI 组件
   db/                 # Drizzle schema 与迁移
-  lib/                # 业务库（worker、crypto、git、platforms、notify、weekly、settings…）
+  lib/                # 业务库（worker、crypto、git、platforms、notify、reports、settings…）
   proxy.ts            # 会话门禁（原 middleware，Next 16 更名 proxy）
   instrumentation.ts  # 启动钩子：迁移、admin 初始化、worker、viewer、cron
 server.js             # 自定义 Node server（Keep-Alive 调优，见下）
