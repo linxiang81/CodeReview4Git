@@ -295,7 +295,10 @@ export function ProjectDialog({
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ llmConfigId: llmConfigId ? Number(llmConfigId) : null }),
+          body: JSON.stringify({
+            llmConfigId: llmConfigId ? Number(llmConfigId) : null,
+            status,
+          }),
         })
         if (!patch.ok) {
           const data = await patch.json()
@@ -505,38 +508,29 @@ export function ProjectDialog({
         )}
 
         {step === 2 && (
-          <div className="space-y-4">
-            <div className={isCreate ? "space-y-2" : "grid grid-cols-2 gap-3"}>
-              <div className="space-y-2">
-                <Label>审核用 LLM</Label>
-                <select
-                  value={llmConfigId}
-                  onChange={(e) => setLlmConfigId(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="">（未配置）</option>
-                  {llmOptions.map((l) => (
-                    <option key={l.id} value={String(l.id)}>
-                      {l.name}（{l.modelName}）
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {!isCreate && (
-                <div className="flex items-center justify-between rounded-md border p-3">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="pd-status">启用状态</Label>
-                    <p className="text-xs text-muted-foreground">
-                      {status === "active" ? "已启用，自动审核生效" : "已停用，不再自动审核"}
-                    </p>
-                  </div>
-                  <Switch
-                    id="pd-status"
-                    checked={status === "active"}
-                    onCheckedChange={(v) => setStatus(v ? "active" : "disabled")}
-                  />
-                </div>
-              )}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>审核用 LLM</Label>
+              <select
+                value={llmConfigId}
+                onChange={(e) => setLlmConfigId(e.target.value)}
+                className={selectClass}
+              >
+                <option value="">（未配置）</option>
+                {llmOptions.map((l) => (
+                  <option key={l.id} value={String(l.id)}>
+                    {l.name}（{l.modelName}）
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex h-9 items-center justify-between">
+              <Label htmlFor="pd-status">自动审核</Label>
+              <Switch
+                id="pd-status"
+                checked={status === "active"}
+                onCheckedChange={(v) => setStatus(v ? "active" : "disabled")}
+              />
             </div>
             <div className="space-y-3 rounded-md border p-3">
               <p className="text-xs font-medium text-muted-foreground">Webhook 管理</p>
