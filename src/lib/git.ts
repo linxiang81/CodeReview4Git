@@ -53,12 +53,56 @@ export function buildAuthedUrl(gitUrl: string, creds: ProjectCreds): { url: stri
   if (creds.authType !== "https") return { url: gitUrl }
   const password = creds.passwordEnc ? decryptSecret(creds.passwordEnc) : ""
   const username = creds.usernameEnc ? decryptSecret(creds.usernameEnc) : ""
+  return { url: authedUrl(gitUrl, username, password) }
+}
+
+function authedUrl(gitUrl: string, username: string, password: string): string {
   const m = /^(https?):\/\/([^/@]+@)?(.+)$/.exec(gitUrl)
-  if (!m) return { url: gitUrl }
+  if (!m) return gitUrl
   const userinfo = username
     ? `${encodeURIComponent(username)}:${encodeURIComponent(password)}`
     : encodeURIComponent(password)
-  return { url: `${m[1]}://${userinfo}@${m[3]}` }
+  return `${m[1]}://${userinfo}@${m[3]}`
+}
+
+export type PlainCreds = {
+  authType: "https" | "ssh"
+  username?: string | null
+  password?: string | null
+  sshKey?: string | null
+}
+
+/** 用明文凭据测试连接（创建/编辑弹窗第 1 步验证用，不落库） */
+export async function testConnectionPlain(
+  gitUrl: string,
+  creds: PlainCreds,
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    if (creds.authType === "ssh") {
+      const key = (creds.sshKey ?? "").trim()
+      if (!key) return { ok: false, message: "未填写 SSH 私钥" }
+      const dir = path.join(process.env.TEMP || process.env.TMP || "/tmp", "cr4g-sshkeys")
+      fs.mkdirSync(dir, { recursive: true })
+      const keyPath = path.join(dir, `key-${crypto.randomUUID()}.pem`)
+      fs.writeFileSync(keyPath, key.endsWith("\n") ? key : key + "\n", { mode: 0o600 })
+      try {
+        const r = await runGit(["ls-remote", gitUrl, "HEAD"], sshEnv(keyPath))
+        if (r.code === 0) return { ok: true, message: "连接成功" }
+        return { ok: false, message: r.stderr.trim().split("\n").slice(-3).join("\n") || "ls-remote 失败" }
+      } finally {
+        fs.rmSync(keyPath, { force: true })
+      }
+    }
+    if (!/^https?:\/\/.+/.test(gitUrl)) {
+      return { ok: false, message: "HTTPS 认证的仓库地址必须以 http(s):// 开头" }
+    }
+    const url = authedUrl(gitUrl, creds.username ?? "", creds.password ?? "")
+    const r = await runGit(["ls-remote", url, "HEAD"])
+    if (r.code === 0) return { ok: true, message: "连接成功" }
+    return { ok: false, message: r.stderr.trim().split("\n").slice(-3).join("\n") || "ls-remote 失败" }
+  } catch (e) {
+    return { ok: false, message: (e as Error).message }
+  }
 }
 
 export function writeSshKeyTemp(sshKeyEnc: string): { keyPath: string; cleanup: () => void } {

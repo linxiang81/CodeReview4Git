@@ -5,6 +5,7 @@ import { llmConfigs, notifyChannels, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Table,
   TableBody,
@@ -13,11 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { CreateProjectButton } from "@/components/create-project-button"
-import { ProjectActionButtons } from "@/components/project-action-buttons"
-import { NotifyChannelButton } from "@/components/project-notify-channel"
+import { ProjectDialog } from "@/components/project-dialog"
 import { ManualReviewButton } from "@/components/manual-review-button"
-import { EditProjectButton } from "@/components/edit-project-button"
+import { ProjectRowMenu } from "@/components/project-row-menu"
 import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
@@ -92,7 +91,13 @@ export default async function ProjectsPage(props: {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">项目管理</h1>
-        {isAdmin && <CreateProjectButton llmOptions={llmOptions} />}
+        {isAdmin && (
+          <ProjectDialog
+            mode="create"
+            llmOptions={llmOptions}
+            trigger={<Button>添加项目</Button>}
+          />
+        )}
       </div>
       <div className="rounded-md border">
         <Table>
@@ -136,27 +141,29 @@ export default async function ProjectsPage(props: {
                 </TableCell>
                 {isAdmin && (
                   <TableCell className="text-right">
-                    <div className="flex flex-col items-end gap-1">
-                      <div className="flex items-center gap-2">
-                        <EditProjectButton project={p} llmOptions={llmOptions} />
-                        <ProjectActionButtons projectId={p.id} />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <ManualReviewButton projectId={p.id} />
-                        <NotifyChannelButton
-                          projectId={p.id}
-                          initial={
-                            channelMap.has(p.id)
-                              ? {
-                                  dingtalkUrl: channelMap.get(p.id)!.dingtalkWebhookUrl ?? "",
-                                  feishuUrl: channelMap.get(p.id)!.feishuWebhookUrl ?? "",
-                                  hasDingtalkSecret: !!channelMap.get(p.id)!.dingtalkSecretEnc,
-                                  hasFeishuSecret: !!channelMap.get(p.id)!.feishuSecretEnc,
-                                }
-                              : null
-                          }
-                        />
-                      </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <ProjectDialog
+                        mode="edit"
+                        project={p}
+                        llmOptions={llmOptions}
+                        notify={
+                          channelMap.has(p.id)
+                            ? {
+                                dingtalkUrl: channelMap.get(p.id)!.dingtalkWebhookUrl ?? "",
+                                feishuUrl: channelMap.get(p.id)!.feishuWebhookUrl ?? "",
+                                hasDingtalkSecret: !!channelMap.get(p.id)!.dingtalkSecretEnc,
+                                hasFeishuSecret: !!channelMap.get(p.id)!.feishuSecretEnc,
+                              }
+                            : null
+                        }
+                        trigger={
+                          <Button variant="outline" size="sm">
+                            编辑
+                          </Button>
+                        }
+                      />
+                      <ManualReviewButton projectId={p.id} />
+                      <ProjectRowMenu projectId={p.id} />
                     </div>
                   </TableCell>
                 )}

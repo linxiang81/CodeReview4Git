@@ -5,8 +5,10 @@ import { getDb } from "@/db"
 import { projects, reviewRecords, pushEvents, notifyChannels } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { encryptSecret } from "@/lib/crypto"
-import { testConnection, fetchProject, runGit } from "@/lib/git"
+import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
+import { getReposDir } from "@/lib/data-dir"
 import fs from "node:fs"
+import path from "node:path"
 
 async function guard() {
   try {
@@ -135,6 +137,17 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   if (body.action === "fetch") {
     if (!project.localPath) return NextResponse.json({ ok: false, message: "项目未克隆" }, { status: 400 })
     const result = await fetchProject(project.gitUrl, creds, project.localPath)
+    return NextResponse.json(result)
+  }
+  if (body.action === "clone") {
+    if (project.localPath && fs.existsSync(path.join(project.localPath, ".git"))) {
+      return NextResponse.json({ ok: true, message: "已克隆" })
+    }
+    const destPath = path.join(getReposDir(), project.slug)
+    const result = await cloneProject(project.gitUrl, creds, destPath)
+    if (result.ok) {
+      db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
+    }
     return NextResponse.json(result)
   }
   if (body.action === "sync" && project.localPath) {

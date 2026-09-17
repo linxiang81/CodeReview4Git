@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation"
 import { getSessionUser } from "@/lib/auth"
 import { SidebarNav } from "@/components/nav"
+import { Toaster } from "@/components/ui/sonner"
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getSessionUser()
@@ -23,6 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <main className="flex-1 p-6">{children}</main>
       </div>
+      <Toaster />
     </div>
   )
 }

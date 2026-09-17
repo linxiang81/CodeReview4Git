@@ -33,3 +33,6 @@ Thumbs.db
 *.tsbuildinfo
 next-env.d.ts
 need_verify.md
+
+# playwright-cli 本地产物
+.playwright-cli/
