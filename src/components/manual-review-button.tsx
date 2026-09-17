@@ -35,12 +35,18 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    if (open) {
-      setBranches([])
-      fetch(`/api/projects/${projectId}/branches`)
-        .then((r) => r.json())
-        .then((d) => setBranches(d.branches ?? []))
-        .catch(() => setBranches([]))
+    if (!open) return
+    let cancelled = false
+    fetch(`/api/projects/${projectId}/branches`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled) setBranches(d.branches ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setBranches([])
+      })
+    return () => {
+      cancelled = true
     }
   }, [open, projectId])
 
