@@ -12,6 +12,10 @@ build/
 .env
 .env.local
 .env.*.local
+# 含真实密钥的测试环境总表，永不提交
+docs/test-environments.md
+# 本地核对清单
+need_verify.md
 
 # 日志
 *.log
