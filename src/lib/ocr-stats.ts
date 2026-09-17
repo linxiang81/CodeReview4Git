@@ -19,6 +19,26 @@ export const CATEGORY_LABEL: Record<string, string> = {
   other: "其他",
 }
 
+export const CATEGORY_ORDER = [
+  "security",
+  "bug",
+  "performance",
+  "maintainability",
+  "style",
+  "documentation",
+  "other",
+] as const
+
+/** 类别键排序：按优先级（安全>缺陷>性能>可维护性>风格>文档>其他），未知键按字母序追加；仅保留 >0 项 */
+export function orderCategoryKeys(counts: Counts): string[] {
+  return [
+    ...CATEGORY_ORDER.filter((k) => counts[k]),
+    ...Object.keys(counts)
+      .filter((k) => !CATEGORY_ORDER.includes(k as (typeof CATEGORY_ORDER)[number]))
+      .sort(),
+  ].filter((k) => counts[k] > 0)
+}
+
 /** 聚合 OCR comments 的 severity/category；未知值原样计入（trim + 小写归一） */
 export function aggregateComments(comments: unknown): { severity: Counts; category: Counts } {
   const severity: Counts = {}
@@ -68,12 +88,10 @@ export function formatSeverityCounts(counts: Counts | null): string | null {
   return keys.map((k) => `${SEVERITY_LABEL[k] ?? k} ${counts[k]}`).join(" / ")
 }
 
-/** 类别文案：安全 1, 缺陷 2（按次数降序，仅 >0 项；未知键原样显示） */
+/** 类别文案：安全 1, 缺陷 2（按优先级排序，仅 >0 项；未知键原样显示） */
 export function formatCategoryCounts(counts: Counts | null): string | null {
   if (!counts) return null
-  const keys = Object.keys(counts)
-    .filter((k) => counts[k] > 0)
-    .sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))
+  const keys = orderCategoryKeys(counts)
   if (keys.length === 0) return null
   return keys.map((k) => `${CATEGORY_LABEL[k] ?? k} ${counts[k]}`).join(", ")
 }

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import type { ReportComment } from "@/lib/report-detail"
-import { CATEGORY_LABEL, SEVERITY_LABEL, SEVERITY_ORDER } from "@/lib/ocr-stats"
+import { CATEGORY_LABEL, SEVERITY_LABEL, SEVERITY_ORDER, orderCategoryKeys } from "@/lib/ocr-stats"
 
 export type RenderedComment = ReportComment & {
   existingHtml: string | null
@@ -14,64 +14,38 @@ export type RenderedGroup = {
   comments: RenderedComment[]
 }
 
-type ChipStyle = { active: string; inactive: string }
-
-/** 严重度配色：危急红 / 高橙 / 中琥珀 / 低蓝；active=实底，inactive=浅色描边 */
-const SEVERITY_STYLES: Record<string, ChipStyle> = {
-  critical: {
-    active: "border-red-700 bg-red-700 text-white",
-    inactive: "border-red-300 text-red-700 dark:border-red-900 dark:text-red-400",
-  },
-  high: {
-    active: "border-orange-600 bg-orange-600 text-white",
-    inactive: "border-orange-300 text-orange-700 dark:border-orange-900 dark:text-orange-400",
-  },
-  medium: {
-    active: "border-amber-500 bg-amber-500 text-black",
-    inactive: "border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-400",
-  },
-  low: {
-    active: "border-sky-600 bg-sky-600 text-white",
-    inactive: "border-sky-300 text-sky-700 dark:border-sky-900 dark:text-sky-400",
-  },
+/** 严重度配色：危急红 / 高橙 / 中琥珀 / 低蓝（实底，与评论徽标一致） */
+const SEVERITY_STYLES: Record<string, string> = {
+  critical: "border-red-700 bg-red-700 text-white",
+  high: "border-orange-600 bg-orange-600 text-white",
+  medium: "border-amber-500 bg-amber-500 text-black",
+  low: "border-sky-600 bg-sky-600 text-white",
 }
 
 /** 类别配色：按类别名映射色相；未知类别走中性色 */
-const CATEGORY_STYLES: Record<string, ChipStyle> = {
-  security: {
-    active: "border-red-600 bg-red-600 text-white",
-    inactive: "border-red-300 text-red-700 dark:border-red-900 dark:text-red-400",
-  },
-  bug: {
-    active: "border-orange-500 bg-orange-500 text-white",
-    inactive: "border-orange-300 text-orange-700 dark:border-orange-900 dark:text-orange-400",
-  },
-  performance: {
-    active: "border-violet-600 bg-violet-600 text-white",
-    inactive: "border-violet-300 text-violet-700 dark:border-violet-900 dark:text-violet-400",
-  },
-  maintainability: {
-    active: "border-blue-600 bg-blue-600 text-white",
-    inactive: "border-blue-300 text-blue-700 dark:border-blue-900 dark:text-blue-400",
-  },
-  style: {
-    active: "border-pink-500 bg-pink-500 text-white",
-    inactive: "border-pink-300 text-pink-700 dark:border-pink-900 dark:text-pink-400",
-  },
-  other: {
-    active: "border-slate-500 bg-slate-500 text-white",
-    inactive: "border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-400",
-  },
+const CATEGORY_STYLES: Record<string, string> = {
+  security: "border-red-600 bg-red-600 text-white",
+  bug: "border-orange-500 bg-orange-500 text-white",
+  performance: "border-violet-600 bg-violet-600 text-white",
+  maintainability: "border-blue-600 bg-blue-600 text-white",
+  style: "border-pink-500 bg-pink-500 text-white",
+  other: "border-slate-500 bg-slate-500 text-white",
 }
 
-const NEUTRAL_STYLE: ChipStyle = {
-  active: "border-primary bg-primary text-primary-foreground",
-  inactive: "text-muted-foreground",
-}
+const NEUTRAL_CHIP = "border-primary bg-primary text-primary-foreground"
 
-const severityStyle = (key: string): ChipStyle => SEVERITY_STYLES[key] ?? NEUTRAL_STYLE
-const categoryStyle = (key: string): ChipStyle => CATEGORY_STYLES[key] ?? NEUTRAL_STYLE
+const severityStyle = (key: string): string => SEVERITY_STYLES[key] ?? NEUTRAL_CHIP
+const categoryStyle = (key: string): string => CATEGORY_STYLES[key] ?? NEUTRAL_CHIP
 const categoryLabel = (key: string): string => CATEGORY_LABEL[key] ?? key
+
+/** 筛选按钮与列表徽标同为实底；选中项全亮 + 描环，未选中项降低透明度 */
+function chipClassName(solid: string, selected: boolean): string {
+  return `rounded-md border px-1.5 py-0 text-[11px] transition-opacity ${solid} ${
+    selected
+      ? "opacity-100 ring-2 ring-ring ring-offset-1 ring-offset-background"
+      : "opacity-45 hover:opacity-80"
+  }`
+}
 
 function CodeHtml({ html, label }: { html: string; label: string }) {
   return (
@@ -98,14 +72,14 @@ function CommentItem({ comment }: { comment: RenderedComment }) {
       <div className="flex flex-wrap items-center gap-1.5">
         {c.severity && (
           <span
-            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${severityStyle(c.severity).active}`}
+            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${severityStyle(c.severity)}`}
           >
             {SEVERITY_LABEL[c.severity] ?? c.severity}
           </span>
         )}
         {c.category && (
           <span
-            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${categoryStyle(c.category).active}`}
+            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${categoryStyle(c.category)}`}
           >
             {categoryLabel(c.category)}
           </span>
@@ -130,38 +104,25 @@ function FilterRow({
   options: { key: string; label: string; count: number }[]
   value: string
   onChange: (key: string) => void
-  styleFor: (key: string) => ChipStyle
+  styleFor: (key: string) => string
 }) {
   if (options.length === 0) return null
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <button
-        type="button"
-        onClick={() => onChange("all")}
-        className={`rounded-md border px-1.5 py-0 text-[11px] ${
-          value === "all"
-            ? NEUTRAL_STYLE.active
-            : NEUTRAL_STYLE.inactive
-        }`}
-      >
+      <button type="button" onClick={() => onChange("all")} className={chipClassName(NEUTRAL_CHIP, value === "all")}>
         全部
       </button>
-      {options.map((o) => {
-        const s = styleFor(o.key)
-        return (
-          <button
-            key={o.key}
-            type="button"
-            onClick={() => onChange(o.key)}
-            className={`rounded-md border px-1.5 py-0 text-[11px] ${
-              value === o.key ? s.active : s.inactive
-            }`}
-          >
-            {o.label} {o.count}
-          </button>
-        )
-      })}
+      {options.map((o) => (
+        <button
+          key={o.key}
+          type="button"
+          onClick={() => onChange(o.key)}
+          className={chipClassName(styleFor(o.key), value === o.key)}
+        >
+          {o.label} {o.count}
+        </button>
+      ))}
     </div>
   )
 }
@@ -195,9 +156,11 @@ export function ReportComments({
 
   const categoryOptions = useMemo(
     () =>
-      Object.keys(categoryCounts)
-        .sort((a, b) => categoryCounts[b] - categoryCounts[a] || a.localeCompare(b))
-        .map((k) => ({ key: k, label: categoryLabel(k), count: categoryCounts[k] })),
+      orderCategoryKeys(categoryCounts).map((k) => ({
+        key: k,
+        label: categoryLabel(k),
+        count: categoryCounts[k],
+      })),
     [categoryCounts],
   )
 

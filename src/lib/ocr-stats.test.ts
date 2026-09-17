@@ -81,13 +81,18 @@ describe("formatSeverityCounts", () => {
 })
 
 describe("formatCategoryCounts", () => {
-  it("sorts by count desc then name with Chinese labels", () => {
+  it("sorts by priority with Chinese labels regardless of count", () => {
     expect(formatCategoryCounts({ bug: 2, security: 3, style: 2 })).toBe(
       "安全 3, 缺陷 2, 风格 2",
     )
+    expect(formatCategoryCounts({ style: 5, bug: 1 })).toBe("缺陷 1, 风格 5")
+    expect(formatCategoryCounts({ other: 1, documentation: 2, performance: 3 })).toBe(
+      "性能 3, 文档 2, 其他 1",
+    )
   })
 
-  it("keeps unknown keys as-is and returns null when empty", () => {
+  it("keeps unknown keys as-is after known ones and returns null when empty", () => {
+    expect(formatCategoryCounts({ weird: 1, bug: 2 })).toBe("缺陷 2, weird 1")
     expect(formatCategoryCounts({ weird: 1 })).toBe("weird 1")
     expect(formatCategoryCounts({})).toBeNull()
     expect(formatCategoryCounts(null)).toBeNull()
