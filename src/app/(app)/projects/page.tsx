@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation"
-import { asc, eq } from "drizzle-orm"
+import { asc, eq, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, notifyChannels, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,
@@ -16,14 +17,23 @@ import { CreateProjectButton } from "@/components/create-project-button"
 import { ProjectActionButtons } from "@/components/project-action-buttons"
 import { NotifyChannelButton, WebhookRegisterButton } from "@/components/project-notify-channel"
 import { ManualReviewButton } from "@/components/manual-review-button"
+import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
 
-export default async function ProjectsPage() {
+export default async function ProjectsPage(props: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
   const me = await getSessionUser()
   if (!me) redirect("/login")
 
+  const sp = await props.searchParams
+  const paging = parsePagingParams(sp)
+
   const db = getDb()
+  const total = db.select({ c: sql<number>`count(*)` }).from(projects).get()?.c ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / paging.pageSize))
+  const page = Math.min(paging.page, totalPages)
   const rows = db
     .select({
       id: projects.id,
@@ -39,6 +49,8 @@ export default async function ProjectsPage() {
     })
     .from(projects)
     .orderBy(asc(projects.id))
+    .limit(paging.pageSize)
+    .offset((page - 1) * paging.pageSize)
     .all()
   const channelRows = db
     .select({
@@ -148,6 +160,7 @@ export default async function ProjectsPage() {
           </TableBody>
         </Table>
       </div>
+      <Pagination basePath="/projects" page={page} pageSize={paging.pageSize} total={total} params={sp} />
     </div>
   )
 }

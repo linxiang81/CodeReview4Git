@@ -3,6 +3,7 @@ import { and, desc, eq, gte, lte, like, or, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { requireUser, AuthError } from "@/lib/auth"
+import { parsePagingParams } from "@/lib/paging"
 
 export async function GET(request: Request) {
   try {
@@ -19,7 +20,15 @@ export async function GET(request: Request) {
   const author = url.searchParams.get("author") || ""
   const projectId = url.searchParams.get("projectId") || ""
   const status = url.searchParams.get("status") || ""
-  const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 500)
+  const pageParam = url.searchParams.get("page")
+  const pageSizeParam = url.searchParams.get("pageSize")
+  const limitParam = url.searchParams.get("limit")
+
+  // page/pageSize 优先；否则回退旧 limit 参数（默认 100，上限 500）
+  const paging =
+    pageParam !== null || pageSizeParam !== null
+      ? parsePagingParams({ page: pageParam, pageSize: pageSizeParam })
+      : { page: 1, pageSize: Math.min(Number(limitParam ?? 100) || 100, 500), offset: 0 }
 
   const db = getDb()
   const validUtc = (v: string) => v && !Number.isNaN(Date.parse(v))
@@ -43,12 +52,20 @@ export async function GET(request: Request) {
     const s = allowed.find((a) => a === status)
     if (s) conditions.push(eq(reviewRecords.status, s))
   }
+  const where = conditions.length > 0 ? and(...conditions) : undefined
+  const total =
+    db
+      .select({ c: sql<number>`count(*)` })
+      .from(reviewRecords)
+      .where(where)
+      .get()?.c ?? 0
   const rows = db
     .select()
     .from(reviewRecords)
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(where)
     .orderBy(desc(reviewRecords.id))
-    .limit(limit)
+    .limit(paging.pageSize)
+    .offset(paging.offset)
     .all()
-  return NextResponse.json({ records: rows })
+  return NextResponse.json({ records: rows, total, page: paging.page, pageSize: paging.pageSize })
 }

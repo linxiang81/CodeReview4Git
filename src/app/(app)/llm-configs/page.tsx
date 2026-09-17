@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation"
-import { asc, eq } from "drizzle-orm"
+import { asc, eq, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,
@@ -13,15 +14,24 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { CreateLlmButton, TestLlmButton, DeleteLlmButton } from "@/components/llm-configs"
+import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
 
-export default async function LlmConfigsPage() {
+export default async function LlmConfigsPage(props: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
   const me = await getSessionUser()
   if (!me) redirect("/login")
   if (me.role !== "admin") redirect("/")
 
+  const sp = await props.searchParams
+  const paging = parsePagingParams(sp)
+
   const db = getDb()
+  const total = db.select({ c: sql<number>`count(*)` }).from(llmConfigs).get()?.c ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / paging.pageSize))
+  const page = Math.min(paging.page, totalPages)
   const rows = db
     .select({
       id: llmConfigs.id,
@@ -32,6 +42,8 @@ export default async function LlmConfigsPage() {
     })
     .from(llmConfigs)
     .orderBy(asc(llmConfigs.id))
+    .limit(paging.pageSize)
+    .offset((page - 1) * paging.pageSize)
     .all()
   const usedIds = new Set(
     db
@@ -89,6 +101,7 @@ export default async function LlmConfigsPage() {
           </TableBody>
         </Table>
       </div>
+      <Pagination basePath="/llm-configs" page={page} pageSize={paging.pageSize} total={total} params={sp} />
     </div>
   )
 }

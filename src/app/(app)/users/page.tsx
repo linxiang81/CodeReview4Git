@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation"
-import { asc } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { users } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,
@@ -15,15 +16,24 @@ import {
 import { CreateUserButton } from "@/components/create-user-button"
 import { ToggleUserStatusButton } from "@/components/toggle-user-status-button"
 import { LocalTime } from "@/components/local-time"
+import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
 
-export default async function UsersPage() {
+export default async function UsersPage(props: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
   const me = await getSessionUser()
   if (!me) redirect("/login")
   if (me.role !== "admin") redirect("/")
 
+  const sp = await props.searchParams
+  const paging = parsePagingParams(sp)
+
   const db = getDb()
+  const total = db.select({ c: sql<number>`count(*)` }).from(users).get()?.c ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / paging.pageSize))
+  const page = Math.min(paging.page, totalPages)
   const rows = db
     .select({
       id: users.id,
@@ -36,8 +46,15 @@ export default async function UsersPage() {
     })
     .from(users)
     .orderBy(asc(users.id))
+    .limit(paging.pageSize)
+    .offset((page - 1) * paging.pageSize)
     .all()
-  const activeAdmins = rows.filter((r) => r.role === "admin" && r.status === "active").length
+  const activeAdmins =
+    db
+      .select({ c: sql<number>`count(*)` })
+      .from(users)
+      .where(and(eq(users.role, "admin"), eq(users.status, "active")))
+      .get()?.c ?? 0
 
   return (
     <div className="space-y-4">
@@ -91,6 +108,7 @@ export default async function UsersPage() {
           </TableBody>
         </Table>
       </div>
+      <Pagination basePath="/users" page={page} pageSize={paging.pageSize} total={total} params={sp} />
     </div>
   )
 }

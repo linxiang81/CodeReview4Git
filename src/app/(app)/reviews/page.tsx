@@ -4,12 +4,14 @@ import { and, asc, desc, eq, gte, lte, like, or, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { LocalTime } from "@/components/local-time"
 import { SeverityBadges } from "@/components/review-stats"
+import { Pagination } from "@/components/pagination"
 import {
   Table,
   TableBody,
@@ -50,6 +52,7 @@ export default async function ReviewsPage(props: {
   const author = sp.author || ""
   const projectId = sp.projectId || ""
   const status = sp.status || ""
+  const paging = parsePagingParams(sp)
 
   const db = getDb()
   const conditions = []
@@ -73,6 +76,16 @@ export default async function ReviewsPage(props: {
     if (s) conditions.push(eq(reviewRecords.status, s))
   }
 
+  const where = conditions.length > 0 ? and(...conditions) : undefined
+  const total = db
+    .select({ c: sql<number>`count(*)` })
+    .from(reviewRecords)
+    .where(where)
+    .get()?.c ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / paging.pageSize))
+  const page = Math.min(paging.page, totalPages)
+  const offset = (page - 1) * paging.pageSize
+
   const rows = db
     .select({
       id: reviewRecords.id,
@@ -95,9 +108,10 @@ export default async function ReviewsPage(props: {
     })
     .from(reviewRecords)
     .innerJoin(projects, eq(reviewRecords.projectId, projects.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(where)
     .orderBy(desc(reviewRecords.id))
-    .limit(200)
+    .limit(paging.pageSize)
+    .offset(offset)
     .all()
 
   // 排队位置：按 id 升序的第 N 位
@@ -239,6 +253,7 @@ export default async function ReviewsPage(props: {
           </TableBody>
         </Table>
       </div>
+      <Pagination basePath="/reviews" page={page} pageSize={paging.pageSize} total={total} params={sp} />
     </div>
   )
 }
