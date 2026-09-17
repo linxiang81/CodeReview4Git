@@ -290,7 +290,7 @@ check("审核通知已推送", dingMsgs.length > 0, `${dingMsgs.length} 条`)
 const expectUrl = dingMsgs.some((n) => n.body.includes("ocr-viewer/r/"))
 check("通知包含本站报告链接", expectUrl)
 
-// 场景 7：周报手动触发 + 系统渠道推送（临时指向 mock，结束后还原）
+// 场景 7：工作报告手动推送（临时指向 mock，结束后还原）
 const prevSettings = await (await fetch(`${SITE_URL}/api/settings`, { headers: { Cookie: cookie } })).json()
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
@@ -300,13 +300,25 @@ await fetch(`${SITE_URL}/api/settings`, {
     systemDingtalkSecret: "",
   }),
 })
-const weeklyRes = await fetch(`${SITE_URL}/api/weekly/generate`, { method: "POST", headers: { Cookie: cookie } })
-check("周报手动生成", weeklyRes.ok)
-const weeklyData = await weeklyRes.json()
-check("周报包含成员统计", weeklyData.report?.authors?.length >= 0 && !!weeklyData.report?.label)
+function ymd(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+const now = new Date()
+const weekday = now.getDay() === 0 ? 7 : now.getDay()
+const weekMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (weekday - 1))
+const weekSunday = new Date(weekMonday)
+weekSunday.setDate(weekMonday.getDate() + 6)
+const notifyRes = await fetch(`${SITE_URL}/api/reports/notify`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({ mode: "week", start: ymd(weekMonday), end: ymd(weekSunday) }),
+})
+check("工作报告手动推送", notifyRes.ok)
+const notifyData = await notifyRes.json()
+check("工作报告包含成员统计", notifyData.report?.authors?.length >= 0 && !!notifyData.report?.label)
 await new Promise((r) => setTimeout(r, 2000))
 const sysMsgs = notifications.filter((n) => n.url.startsWith("/system-ding"))
-check("周报推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
+check("工作报告推送到系统级渠道", sysMsgs.length > 0, `${sysMsgs.length} 条`)
 // 还原真实系统渠道
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
