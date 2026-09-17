@@ -1,8 +1,9 @@
 export type Counts = Record<string, number>
 
-export const SEVERITY_ORDER = ["high", "medium", "low"] as const
+export const SEVERITY_ORDER = ["critical", "high", "medium", "low"] as const
 
 export const SEVERITY_LABEL: Record<string, string> = {
+  critical: "危急",
   high: "高",
   medium: "中",
   low: "低",

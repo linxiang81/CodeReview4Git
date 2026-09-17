@@ -8,7 +8,7 @@ import {
 } from "@/lib/ocr-stats"
 
 function severityVariant(key: string): "default" | "secondary" | "destructive" | "outline" {
-  if (key === "high") return "destructive"
+  if (key === "critical" || key === "high") return "destructive"
   if (key === "medium") return "default"
   if (key === "low") return "secondary"
   return "outline"

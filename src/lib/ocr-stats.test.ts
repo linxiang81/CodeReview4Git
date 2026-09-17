@@ -23,7 +23,7 @@ describe("aggregateComments", () => {
   it("counts unknown values as-is and trims/case-normalizes", () => {
     const comments = [
       { severity: "High", category: " Bug " },
-      { severity: "critical", category: "style" },
+      { severity: "Critical", category: "style" },
     ]
     expect(aggregateComments(comments)).toEqual({
       severity: { high: 1, critical: 1 },
@@ -67,12 +67,14 @@ describe("parseCountsJson", () => {
 })
 
 describe("formatSeverityCounts", () => {
-  it("orders 高/中/低 and skips zero entries", () => {
-    expect(formatSeverityCounts({ low: 1, high: 2, medium: 0 })).toBe("高 2 / 低 1")
+  it("orders 危急/高/中/低 and skips zero entries", () => {
+    expect(formatSeverityCounts({ low: 1, high: 2, medium: 0, critical: 3 })).toBe(
+      "危急 3 / 高 2 / 低 1",
+    )
   })
 
   it("appends unknown keys and returns null when empty", () => {
-    expect(formatSeverityCounts({ critical: 3 })).toBe("critical 3")
+    expect(formatSeverityCounts({ unknown: 3 })).toBe("unknown 3")
     expect(formatSeverityCounts({})).toBeNull()
     expect(formatSeverityCounts(null)).toBeNull()
   })
