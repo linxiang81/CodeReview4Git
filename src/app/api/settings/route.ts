@@ -3,7 +3,7 @@ import { z } from "zod"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
-import { setSetting, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, setSetting, SETTING_KEYS } from "@/lib/settings"
 import { startViewerIfPossible } from "@/lib/ocr-viewer"
 
 export async function GET(request: Request) {
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
       baseUrl: map.get(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "",
       reviewTimeoutMinutes: map.get(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
       weeklyCron: map.get(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
-      weeklyReportPeriod: map.get(SETTING_KEYS.weeklyReportPeriod) ?? "current",
+      weeklyReportPeriod: getReportPeriod(),
       systemDingtalkUrl: map.get(SETTING_KEYS.systemDingtalkUrl) ?? "",
       systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
       systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
