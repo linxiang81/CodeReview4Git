@@ -16,7 +16,7 @@ export default async function SettingsPage() {
   const rows = db.select().from(systemSettings).all()
   const map = new Map(rows.map((r) => [r.key, r.value ?? ""]))
   const settings = {
-    baseUrl: map.get(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "http://localhost:3000",
+    baseUrl: map.get(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "http://localhost:37031",
     reviewTimeoutMinutes: map.get(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
     weeklyCron: map.get(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
     weeklyReportPeriod: getReportPeriod(),

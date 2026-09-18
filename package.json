@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node server.js",
+    "dev": "NEXT_DEV=1 node server.js",
     "build": "next build",
     "start": "node server.js",
     "lint": "eslint",

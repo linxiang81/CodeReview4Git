@@ -25,7 +25,7 @@ function cfg(key, envName, fallback) {
 const GITEA_URL = cfg("giteaUrl", "GITEA_URL", "http://localhost:3033")
 const GITEA_TOKEN = cfg("giteaToken", "GITEA_TOKEN")
 const GITEA_USER = cfg("giteaUser", "GITEA_USER", "apptest")
-const SITE_URL = cfg("siteUrl", "SITE_URL", "http://localhost:3000")
+const SITE_URL = cfg("siteUrl", "SITE_URL", "http://localhost:37031")
 const SITE_ADMIN = cfg("siteAdmin", "SITE_ADMIN", "admin")
 const SITE_PASS = cfg("sitePassword", "SITE_PASS")
 const LLM_BASE_URL = cfg("llmBaseUrl", "E2E_LLM_URL")

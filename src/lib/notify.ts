@@ -12,7 +12,7 @@ function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : "-"
 }
 
-/** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / ngrok 等任意域名） */
+/** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / 反向代理等任意域名） */
 export function reportUrlPath(record: typeof reviewRecords.$inferSelect): string {
   return `/reviews/${record.id}`
 }

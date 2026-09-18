@@ -7,3 +7,9 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## 测试环境
+
+开发与验证测试时，以 `docs/test-environments.md`（该文件已在 `.gitignore` 排除，不入库）为指引：按其记录的环境地址、默认端口与调试流程（`npm run dev`，启用热加载）进行测试。
+
+若发现测试环境本身有问题（服务无法访问、凭据失效、端口/网关异常等），**通知团队**处理，但**不要阻碍其他测试**：继续执行不依赖该问题的其余测试项，并在结果中明确标注受阻项与原因。

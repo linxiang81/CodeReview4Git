@@ -35,7 +35,7 @@ export function setSetting(key: string, value: string): void {
 }
 
 export function getBaseUrl(): string {
-  return getSettingWithDefault(SETTING_KEYS.baseUrl, process.env.BASE_URL || "http://localhost:3000")
+  return getSettingWithDefault(SETTING_KEYS.baseUrl, process.env.BASE_URL || "http://localhost:37031")
 }
 
 export function getReviewTimeoutMinutes(): number {

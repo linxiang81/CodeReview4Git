@@ -31,8 +31,7 @@ Next.js 16（App Router，自定义 Node server）· TypeScript · Tailwind v4 +
 
 ```ini
 # 站点对外地址（浏览器访问 + 消息链接 + webhook 回调基址）。
-# 注意：若 Gitea/GitLab 部署在 WSL2，容器回调需能直达本地址（见下文「WSL 部署的 Gitea 回调地址」）
-BASE_URL=http://localhost:3000
+BASE_URL=http://localhost:37031
 
 # AES-256-GCM 凭据主密钥（64 位十六进制 = 32 字节）。生成示例（PowerShell）：
 #   $b=New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b|%{$_.ToString('x2')}) -join ''
@@ -49,7 +48,7 @@ CRED_MASTER_KEY=<64 位十六进制>
 ```bash
 npm install
 npm run build
-npm start          # 通过自定义 Node server 启动（默认端口 3000，PORT 可覆盖）
+npm start          # 通过自定义 Node server 启动（默认端口 37031，PORT 可覆盖）
 ```
 
 首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、启动审核 worker 与代码提交统计 cron。
@@ -63,8 +62,6 @@ npm start          # 通过自定义 Node server 启动（默认端口 3000，PO
   ALLOWED_HOST_LIST = 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
   DELIVER_TIMEOUT = 30
   ```
-
-- **WSL2 部署的 Gitea 回调地址**：WSL2 mirrored 网络模式下 WSL 与 Windows 共享 LAN IP。Gitea 容器内 `localhost` 指向容器自身，webhook 回调的 `BASE_URL` 必须使用宿主的 LAN IP（如 `http://172.24.x.x:3000`），不能是 localhost；用 `wsl ip -4 addr show eth0` 查看实际地址。浏览器访问地址可以与回调地址不同。
 
 ## 部署验证（E2E 自测脚本）
 
