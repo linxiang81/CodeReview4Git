@@ -36,3 +36,5 @@ need_verify.md
 
 # playwright-cli 本地产物
 .playwright-cli/
+.vscode/
+.test_assets/
