@@ -63,6 +63,8 @@ export const reviewRecords = sqliteTable("review_records", {
   mainAuthorName: text("main_author_name"),
   mainAuthorEmail: text("main_author_email"),
   authorsJson: text("authors_json"),
+  latestCommitterName: text("latest_committer_name"),
+  latestCommitMessage: text("latest_commit_message"),
   status: text("status", {
     enum: ["queued", "running", "success", "failed", "skipped"],
   }).notNull().default("queued"),

@@ -5,6 +5,7 @@ import { notifyChannels, projects, reviewRecords, systemSettings } from "@/db/sc
 import { decryptSecret } from "@/lib/crypto"
 import { getBaseUrl } from "@/lib/settings"
 import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
+import { commitLine } from "@/lib/commit-info"
 
 type NotifyResult = { ok: boolean; message: string }
 
@@ -38,7 +39,7 @@ export function buildReviewMessage(
     `**项目**: ${project.name}`,
     `**分支**: ${record.branch ?? "-"}`,
     `**范围**: ${shortSha(record.fromRef)} → ${shortSha(record.toRef)}${record.commitSha ? `（commit ${shortSha(record.commitSha)}）` : ""}`,
-    `**作者**: ${record.mainAuthorName ?? "-"}`,
+    `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]
   if (record.status === "success") {

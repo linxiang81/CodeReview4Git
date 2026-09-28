@@ -12,6 +12,7 @@ import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
+import { parseGitShowOutput } from "@/lib/commit-info"
 
 type RepoLock = {
   queue: Promise<void>
@@ -232,6 +233,36 @@ async function runReview(
         return
       }
     }
+  }
+
+  // 采集 tip 提交信息（best-effort：任何失败仅留空，不影响审核流程与后续失败分类）
+  try {
+    let tip = record.commitSha ?? record.toRef ?? null
+    if (tip && record.triggerType === "manual_branch") {
+      tip = await resolveLocalRef(project.localPath, tip)
+    }
+    if (tip) {
+      const show = await runGit([
+        "-C",
+        project.localPath,
+        "show",
+        "-s",
+        "--pretty=format:%B%x1f%an%x1f%ae%x1f%cn%x1f%ce",
+        tip,
+      ])
+      const info = show.code === 0 ? parseGitShowOutput(show.stdout) : null
+      if (info) {
+        db.update(reviewRecords)
+          .set({
+            latestCommitterName: info.committerName,
+            latestCommitMessage: info.message || null,
+          })
+          .where(eq(reviewRecords.id, recordId))
+          .run()
+      }
+    }
+  } catch {
+    // 采集失败忽略：推送消息「提交」行显示 "-"
   }
 
   // LLM 配置：将站点配置 upsert 为全局 OCR 配置中的独立 provider，并用 --provider/--model 选用
