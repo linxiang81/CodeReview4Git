@@ -10,7 +10,7 @@ import {
   SEVERITY_ORDER,
   orderCategoryKeys,
 } from "@/lib/ocr-stats"
-import { SeverityTag, CategoryTag } from "@/components/review-stats"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 export type RenderedComment = ReportComment & {
@@ -47,7 +47,44 @@ function CodeHtml({ html, label }: { html: string; label: string }) {
   )
 }
 
-function CommentItem({ comment }: { comment: RenderedComment }) {
+/** 评论卡片左侧严重度色条（语义色 + Tailwind 标准色，随双主题自动适配） */
+function severityBorderClassName(severity?: string | null): string {
+  switch (severity) {
+    case "critical":
+      return "border-l-destructive"
+    case "high":
+      return "border-l-orange-500"
+    case "medium":
+      return "border-l-amber-400 dark:border-l-amber-300"
+    case "low":
+      return "border-l-sky-500"
+    default:
+      return "border-l-border"
+  }
+}
+
+/** 评论专用严重度标签（局部封装，不动 review-stats.tsx 共享组件避免波及列表页） */
+function CommentSeverityTag({ value }: { value: string }) {
+  return (
+    <Badge
+      variant={value === "critical" ? "destructive" : "outline"}
+      className="gap-1 text-[11px] whitespace-nowrap"
+    >
+      {SEVERITY_ICON[value] ?? NEUTRAL_ICON} {SEVERITY_LABEL[value] ?? value}
+    </Badge>
+  )
+}
+
+/** 评论专用类别标签（局部封装） */
+function CommentCategoryTag({ value }: { value: string }) {
+  return (
+    <Badge variant="outline" className="gap-1 text-[11px] whitespace-nowrap">
+      {CATEGORY_ICON[value] ?? NEUTRAL_ICON} {CATEGORY_LABEL[value] ?? value}
+    </Badge>
+  )
+}
+
+function CommentItem({ comment, index }: { comment: RenderedComment; index: number }) {
   const c = comment
   const line =
     c.startLine != null
@@ -56,13 +93,20 @@ function CommentItem({ comment }: { comment: RenderedComment }) {
         : `${c.path}:${c.startLine}`
       : c.path
   return (
-    <li className="space-y-2 border-b pb-3 last:border-b-0 last:pb-0">
+    <li
+      id={`comment-${index}`}
+      className={cn(
+        "space-y-2 overflow-hidden rounded-lg border border-l-4 bg-card p-3 break-words shadow-xs",
+        severityBorderClassName(c.severity),
+      )}
+    >
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        {c.severity && <SeverityTag value={c.severity} />}
-        {c.category && <CategoryTag value={c.category} />}
-        <span className="font-mono text-xs text-muted-foreground">{line}</span>
+        <span className="text-xs font-semibold tabular-nums">#{index}</span>
+        {c.severity && <CommentSeverityTag value={c.severity} />}
+        {c.category && <CommentCategoryTag value={c.category} />}
+        <span className="font-mono text-xs break-all text-muted-foreground">{line}</span>
       </div>
-      <p className="text-sm whitespace-pre-wrap">{c.content}</p>
+      <p className="text-sm break-words whitespace-pre-wrap">{c.content}</p>
       {c.existingHtml && <CodeHtml html={c.existingHtml} label="Existing Code" />}
       {c.suggestionHtml && <CodeHtml html={c.suggestionHtml} label="Suggested Change" />}
     </li>
@@ -171,16 +215,35 @@ export function ReportComments({
         <p className="text-sm text-muted-foreground">无匹配评论</p>
       ) : (
         <div className="space-y-4">
-          {filteredGroups.map((g) => (
-            <div key={g.path} className="space-y-2">
-              <p className="font-mono text-xs font-medium">{g.path}</p>
-              <ul className="space-y-3 pl-3">
-                {g.comments.map((c, i) => (
-                  <CommentItem key={i} comment={c} />
-                ))}
-              </ul>
-            </div>
-          ))}
+          {(() => {
+            let nextIndex = 0
+            return filteredGroups.map((g) => (
+              <div key={g.path} className="space-y-3">
+                <div
+                  className="flex items-center gap-2 rounded-md border bg-muted px-2.5 py-1.5"
+                >
+                  <span aria-hidden="true" className="shrink-0 text-xs">
+                    📄
+                  </span>
+                  <span
+                    title={g.path}
+                    className="min-w-0 flex-1 truncate font-mono text-xs font-semibold"
+                  >
+                    {g.path}
+                  </span>
+                  <Badge variant="secondary" className="shrink-0 text-[11px]">
+                    {g.comments.length} 条
+                  </Badge>
+                </div>
+                <ul className="space-y-3 pl-1 sm:pl-3">
+                  {g.comments.map((c, i) => {
+                    nextIndex += 1
+                    return <CommentItem key={i} comment={c} index={nextIndex} />
+                  })}
+                </ul>
+              </div>
+            ))
+          })()}
         </div>
       )}
     </div>
