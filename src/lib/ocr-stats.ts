@@ -9,6 +9,28 @@ export const SEVERITY_LABEL: Record<string, string> = {
   low: "低",
 }
 
+/** 未知 severity/category 键的兜底图标 */
+const NEUTRAL_ICON = "⚪"
+
+/** 严重度图标：危急>高>中>低 */
+export const SEVERITY_ICON: Record<string, string> = {
+  critical: "🔴",
+  high: "🟠",
+  medium: "🟡",
+  low: "🔵",
+}
+
+/** 类别图标：按类别语义固定映射（类别无严重度之分） */
+export const CATEGORY_ICON: Record<string, string> = {
+  security: "🔐",
+  bug: "🐞",
+  performance: "⚡",
+  maintainability: "🧩",
+  style: "🎨",
+  documentation: "📄",
+  other: "📦",
+}
+
 export const CATEGORY_LABEL: Record<string, string> = {
   security: "安全",
   bug: "缺陷",
@@ -75,8 +97,15 @@ export function parseCountsJson(raw: string | null | undefined): Counts | null {
   }
 }
 
-/** 严重度文案：高 x / 中 y / 低 z（仅 >0 项；未知键按字母序追加） */
-export function formatSeverityCounts(counts: Counts | null): string | null {
+/** 格式化选项：markdown=true 时逐项加图标，危急项额外加粗（仅 IM 推送使用） */
+export type CountsFormatOptions = { markdown?: boolean }
+
+/** 严重度文案：高 x / 中 y / 低 z（仅 >0 项；未知键按字母序追加）
+ *  opts.markdown=true 时逐项加图标，危急项整项加粗（IM 推送用） */
+export function formatSeverityCounts(
+  counts: Counts | null,
+  opts?: CountsFormatOptions,
+): string | null {
   if (!counts) return null
   const keys = [
     ...SEVERITY_ORDER.filter((k) => counts[k]),
@@ -85,13 +114,30 @@ export function formatSeverityCounts(counts: Counts | null): string | null {
       .sort(),
   ].filter((k) => counts[k] > 0)
   if (keys.length === 0) return null
-  return keys.map((k) => `${SEVERITY_LABEL[k] ?? k} ${counts[k]}`).join(" / ")
+  return keys
+    .map((k) => {
+      const item = `${SEVERITY_LABEL[k] ?? k} ${counts[k]}`
+      if (!opts?.markdown) return item
+      const withIcon = `${SEVERITY_ICON[k] ?? NEUTRAL_ICON} ${item}`
+      return k === "critical" ? `**${withIcon}**` : withIcon
+    })
+    .join(" / ")
 }
 
-/** 类别文案：安全 1, 缺陷 2（按优先级排序，仅 >0 项；未知键原样显示） */
-export function formatCategoryCounts(counts: Counts | null): string | null {
+/** 类别文案：安全 1, 缺陷 2（按优先级排序，仅 >0 项；未知键原样显示）
+ *  opts.markdown=true 时逐项加图标（IM 推送用） */
+export function formatCategoryCounts(
+  counts: Counts | null,
+  opts?: CountsFormatOptions,
+): string | null {
   if (!counts) return null
   const keys = orderCategoryKeys(counts)
   if (keys.length === 0) return null
-  return keys.map((k) => `${CATEGORY_LABEL[k] ?? k} ${counts[k]}`).join(", ")
+  return keys
+    .map((k) => {
+      const item = `${CATEGORY_LABEL[k] ?? k} ${counts[k]}`
+      if (!opts?.markdown) return item
+      return `${CATEGORY_ICON[k] ?? NEUTRAL_ICON} ${item}`
+    })
+    .join(", ")
 }

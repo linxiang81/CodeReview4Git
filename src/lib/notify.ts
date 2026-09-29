@@ -44,9 +44,13 @@ export function buildReviewMessage(
   ]
   if (record.status === "success") {
     lines.push(`**评论数**: ${record.commentsCount ?? 0}`)
-    const severityLine = formatSeverityCounts(parseCountsJson(record.severityCounts))
+    const severityLine = formatSeverityCounts(parseCountsJson(record.severityCounts), {
+      markdown: true,
+    })
     if (severityLine) lines.push(`**严重度**: ${severityLine}`)
-    const categoryLine = formatCategoryCounts(parseCountsJson(record.categoryCounts))
+    const categoryLine = formatCategoryCounts(parseCountsJson(record.categoryCounts), {
+      markdown: true,
+    })
     if (categoryLine) lines.push(`**类别**: ${categoryLine}`)
   }
   if (record.status === "failed" && record.errorMessage) {

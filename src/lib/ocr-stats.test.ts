@@ -98,3 +98,37 @@ describe("formatCategoryCounts", () => {
     expect(formatCategoryCounts(null)).toBeNull()
   })
 })
+
+describe("formatSeverityCounts markdown 模式", () => {
+  it("adds icons and bolds critical", () => {
+    expect(
+      formatSeverityCounts({ critical: 1, high: 2, medium: 0, low: 3 }, { markdown: true }),
+    ).toBe("**🔴 危急 1** / 🟠 高 2 / 🔵 低 3")
+  })
+
+  it("falls back to neutral icon for unknown keys", () => {
+    expect(formatSeverityCounts({ weird: 2 }, { markdown: true })).toBe("⚪ weird 2")
+  })
+
+  it("returns null for null/empty input", () => {
+    expect(formatSeverityCounts(null, { markdown: true })).toBeNull()
+    expect(formatSeverityCounts({}, { markdown: true })).toBeNull()
+  })
+})
+
+describe("formatCategoryCounts markdown 模式", () => {
+  it("adds icons without bolding", () => {
+    expect(
+      formatCategoryCounts({ security: 1, bug: 2, other: 1 }, { markdown: true }),
+    ).toBe("🔐 安全 1, 🐞 缺陷 2, 📦 其他 1")
+  })
+
+  it("falls back to neutral icon for unknown keys", () => {
+    expect(formatCategoryCounts({ weird: 1 }, { markdown: true })).toBe("⚪ weird 1")
+  })
+
+  it("returns null for null/empty input", () => {
+    expect(formatCategoryCounts(null, { markdown: true })).toBeNull()
+    expect(formatCategoryCounts({}, { markdown: true })).toBeNull()
+  })
+})
