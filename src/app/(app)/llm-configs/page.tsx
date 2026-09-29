@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { CreateLlmButton, TestLlmButton, DeleteLlmButton } from "@/components/llm-configs"
+import { CreateLlmButton, TestLlmButton, EditLlmButton, DeleteLlmButton } from "@/components/llm-configs"
 import { Pagination } from "@/components/pagination"
 
 export const dynamic = "force-dynamic"
@@ -93,6 +93,7 @@ export default async function LlmConfigsPage(props: {
                 <TableCell className="text-right">
                   <div className="inline-flex items-center gap-2">
                     <TestLlmButton configId={c.id} />
+                    <EditLlmButton config={c} />
                     <DeleteLlmButton configId={c.id} inUse={usedIds.has(c.id)} />
                   </div>
                 </TableCell>

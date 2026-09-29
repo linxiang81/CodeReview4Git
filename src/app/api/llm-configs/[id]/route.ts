@@ -5,6 +5,7 @@ import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { decryptSecret, encryptSecret } from "@/lib/crypto"
+import { testLlmConnection } from "@/lib/llm-test"
 
 async function guard() {
   try {
@@ -46,6 +47,23 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/llm-config
   const config = db.select().from(llmConfigs).where(eq(llmConfigs.id, configId)).get()
   if (!config) return NextResponse.json({ error: "配置不存在" }, { status: 404 })
   const { name, baseUrl, apiKey, modelName, enabled } = parsed.data
+  const connChanged =
+    apiKey !== undefined ||
+    (baseUrl !== undefined && baseUrl !== config.baseUrl) ||
+    (modelName !== undefined && modelName !== config.modelName)
+  if (connChanged) {
+    const test = await testLlmConnection({
+      baseUrl: baseUrl ?? config.baseUrl,
+      apiKey: apiKey ?? decryptSecret(config.apiKeyEnc),
+      modelName: modelName ?? config.modelName,
+    })
+    if (!test.ok) {
+      return NextResponse.json(
+        { error: `连接测试未通过，已取消保存：${test.message}` },
+        { status: 400 },
+      )
+    }
+  }
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
   if (baseUrl !== undefined) updates.baseUrl = baseUrl
@@ -80,27 +98,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/llm-configs
   const db = getDb()
   const config = db.select().from(llmConfigs).where(eq(llmConfigs.id, configId)).get()
   if (!config) return NextResponse.json({ error: "配置不存在" }, { status: 404 })
-  const apiKey = decryptSecret(config.apiKeyEnc)
-  const url = config.baseUrl.replace(/\/+$/, "") + "/chat/completions"
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: config.modelName,
-        messages: [{ role: "user", content: "ping" }],
-        max_tokens: 8,
-      }),
-      signal: AbortSignal.timeout(20000),
-    })
-    if (res.status === 401 || res.status === 403) {
-      return NextResponse.json({ ok: false, message: `认证失败 (HTTP ${res.status})` })
-    }
-    if (!res.ok) {
-      return NextResponse.json({ ok: false, message: `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}` })
-    }
-    return NextResponse.json({ ok: true, message: `连接成功（模型 ${config.modelName}）` })
-  } catch (e) {
-    return NextResponse.json({ ok: false, message: `连接失败: ${(e as Error).message}` })
-  }
+  const result = await testLlmConnection({
+    baseUrl: config.baseUrl,
+    apiKey: decryptSecret(config.apiKeyEnc),
+    modelName: config.modelName,
+  })
+  return NextResponse.json(result)
 }

@@ -5,6 +5,7 @@ import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
 import { encryptSecret } from "@/lib/crypto"
+import { testLlmConnection } from "@/lib/llm-test"
 
 export async function GET() {
   try {
@@ -63,6 +64,13 @@ export async function POST(request: Request) {
     )
   }
   const { name, baseUrl, apiKey, modelName, enabled } = parsed.data
+  const test = await testLlmConnection({ baseUrl, apiKey, modelName })
+  if (!test.ok) {
+    return NextResponse.json(
+      { error: `连接测试未通过，已取消创建：${test.message}` },
+      { status: 400 },
+    )
+  }
   const db = getDb()
   const result = db
     .insert(llmConfigs)
