@@ -2,7 +2,16 @@
 
 import { useMemo, useState } from "react"
 import type { ReportComment } from "@/lib/report-detail"
-import { CATEGORY_LABEL, SEVERITY_LABEL, SEVERITY_ORDER, orderCategoryKeys } from "@/lib/ocr-stats"
+import {
+  CATEGORY_ICON,
+  CATEGORY_LABEL,
+  SEVERITY_ICON,
+  SEVERITY_LABEL,
+  SEVERITY_ORDER,
+  orderCategoryKeys,
+} from "@/lib/ocr-stats"
+import { SeverityTag, CategoryTag } from "@/components/review-stats"
+import { cn } from "@/lib/utils"
 
 export type RenderedComment = ReportComment & {
   existingHtml: string | null
@@ -14,37 +23,16 @@ export type RenderedGroup = {
   comments: RenderedComment[]
 }
 
-/** 严重度配色：危急红 / 高橙 / 中琥珀 / 低蓝（实底，与评论徽标一致） */
-const SEVERITY_STYLES: Record<string, string> = {
-  critical: "border-red-700 bg-red-700 text-white",
-  high: "border-orange-600 bg-orange-600 text-white",
-  medium: "border-amber-500 bg-amber-500 text-black",
-  low: "border-sky-600 bg-sky-600 text-white",
-}
+const NEUTRAL_ICON = "⚪"
 
-/** 类别配色：按类别名映射色相；未知类别走中性色 */
-const CATEGORY_STYLES: Record<string, string> = {
-  security: "border-red-600 bg-red-600 text-white",
-  bug: "border-orange-500 bg-orange-500 text-white",
-  performance: "border-violet-600 bg-violet-600 text-white",
-  maintainability: "border-blue-600 bg-blue-600 text-white",
-  style: "border-pink-500 bg-pink-500 text-white",
-  other: "border-slate-500 bg-slate-500 text-white",
-}
-
-const NEUTRAL_CHIP = "border-primary bg-primary text-primary-foreground"
-
-const severityStyle = (key: string): string => SEVERITY_STYLES[key] ?? NEUTRAL_CHIP
-const categoryStyle = (key: string): string => CATEGORY_STYLES[key] ?? NEUTRAL_CHIP
-const categoryLabel = (key: string): string => CATEGORY_LABEL[key] ?? key
-
-/** 筛选按钮与列表徽标同为实底；选中项全亮 + 描环，未选中项降低透明度 */
-function chipClassName(solid: string, selected: boolean): string {
-  return `rounded-md border px-1.5 py-0 text-[11px] transition-opacity ${solid} ${
+/** 筛选项：选中全亮 + 描环，未选中降低透明度；统一中性色（图标承担语义） */
+function filterClassName(selected: boolean): string {
+  return cn(
+    "inline-flex items-center gap-1 rounded-md border px-1.5 py-0 text-[11px] transition-opacity",
     selected
-      ? "opacity-100 ring-2 ring-ring ring-offset-1 ring-offset-background"
-      : "opacity-45 hover:opacity-80"
-  }`
+      ? "border-primary bg-primary text-primary-foreground opacity-100 ring-2 ring-ring ring-offset-1 ring-offset-background"
+      : "border-border bg-transparent text-muted-foreground opacity-55 hover:opacity-90",
+  )
 }
 
 function CodeHtml({ html, label }: { html: string; label: string }) {
@@ -69,21 +57,9 @@ function CommentItem({ comment }: { comment: RenderedComment }) {
       : c.path
   return (
     <li className="space-y-2 border-b pb-3 last:border-b-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {c.severity && (
-          <span
-            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${severityStyle(c.severity)}`}
-          >
-            {SEVERITY_LABEL[c.severity] ?? c.severity}
-          </span>
-        )}
-        {c.category && (
-          <span
-            className={`inline-flex items-center rounded-md border px-1.5 py-0 text-[10px] font-semibold ${categoryStyle(c.category)}`}
-          >
-            {categoryLabel(c.category)}
-          </span>
-        )}
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        {c.severity && <SeverityTag value={c.severity} />}
+        {c.category && <CategoryTag value={c.category} />}
         <span className="font-mono text-xs text-muted-foreground">{line}</span>
       </div>
       <p className="text-sm whitespace-pre-wrap">{c.content}</p>
@@ -98,19 +74,17 @@ function FilterRow({
   options,
   value,
   onChange,
-  styleFor,
 }: {
   label: string
-  options: { key: string; label: string; count: number }[]
+  options: { key: string; icon: string; label: string; count: number }[]
   value: string
   onChange: (key: string) => void
-  styleFor: (key: string) => string
 }) {
   if (options.length === 0) return null
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <button type="button" onClick={() => onChange("all")} className={chipClassName(NEUTRAL_CHIP, value === "all")}>
+      <button type="button" onClick={() => onChange("all")} className={filterClassName(value === "all")}>
         全部
       </button>
       {options.map((o) => (
@@ -118,9 +92,9 @@ function FilterRow({
           key={o.key}
           type="button"
           onClick={() => onChange(o.key)}
-          className={chipClassName(styleFor(o.key), value === o.key)}
+          className={filterClassName(value === o.key)}
         >
-          {o.label} {o.count}
+          {o.icon} {o.label} {o.count}
         </button>
       ))}
     </div>
@@ -149,6 +123,7 @@ export function ReportComments({
     ]
     return keys.map((k) => ({
       key: k,
+      icon: SEVERITY_ICON[k] ?? NEUTRAL_ICON,
       label: SEVERITY_LABEL[k] ?? k,
       count: severityCounts[k],
     }))
@@ -158,7 +133,8 @@ export function ReportComments({
     () =>
       orderCategoryKeys(categoryCounts).map((k) => ({
         key: k,
-        label: categoryLabel(k),
+        icon: CATEGORY_ICON[k] ?? NEUTRAL_ICON,
+        label: CATEGORY_LABEL[k] ?? k,
         count: categoryCounts[k],
       })),
     [categoryCounts],
@@ -183,14 +159,12 @@ export function ReportComments({
           options={severityOptions}
           value={severity}
           onChange={setSeverity}
-          styleFor={severityStyle}
         />
         <FilterRow
           label="类别"
           options={categoryOptions}
           value={category}
           onChange={setCategory}
-          styleFor={categoryStyle}
         />
       </div>
       {filteredGroups.length === 0 ? (

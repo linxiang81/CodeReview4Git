@@ -11,8 +11,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { LocalTime } from "@/components/local-time"
-import { SeverityBadges } from "@/components/review-stats"
+import { CommentBreakdown } from "@/components/review-stats"
 import { Pagination } from "@/components/pagination"
+import { countScopeCommits } from "@/lib/git-scope"
+import { formatDurationMs } from "@/lib/format"
 import {
   Table,
   TableBody,
@@ -38,6 +40,14 @@ function statusVariant(status: string): "default" | "secondary" | "destructive" 
   if (status === "failed") return "destructive"
   if (status === "running") return "outline"
   return "secondary"
+}
+
+function reviewDuration(startedAt: string | null, finishedAt: string | null): string | null {
+  if (!startedAt || !finishedAt) return null
+  const start = Date.parse(startedAt)
+  const end = Date.parse(finishedAt)
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null
+  return formatDurationMs(end - start)
 }
 
 export default async function ReviewsPage(props: {
@@ -102,10 +112,14 @@ export default async function ReviewsPage(props: {
       skipReason: reviewRecords.skipReason,
       errorMessage: reviewRecords.errorMessage,
       commentsCount: reviewRecords.commentsCount,
+      commitCount: reviewRecords.commitCount,
       severityCounts: reviewRecords.severityCounts,
+      categoryCounts: reviewRecords.categoryCounts,
       ocrSessionUuid: reviewRecords.ocrSessionUuid,
       localPath: projects.localPath,
       createdAt: reviewRecords.createdAt,
+      startedAt: reviewRecords.startedAt,
+      finishedAt: reviewRecords.finishedAt,
     })
     .from(reviewRecords)
     .innerJoin(projects, eq(reviewRecords.projectId, projects.id))
@@ -114,6 +128,19 @@ export default async function ReviewsPage(props: {
     .limit(paging.pageSize)
     .offset(offset)
     .all()
+
+  // 历史记录（无持久化提交数）用本地仓库实时补算；计算失败/仓库缺失则不显示
+  const commitCounts = await Promise.all(
+    rows.map(async (r) => {
+      if (r.commitCount != null) return r.commitCount
+      if (!r.localPath) return null
+      return countScopeCommits(r.localPath, {
+        from: r.fromRef,
+        to: r.toRef,
+        commitSha: r.commitSha,
+      })
+    }),
+  )
 
   // 排队位置：按 id 升序的第 N 位
   const queuedIds = db
@@ -191,6 +218,7 @@ export default async function ReviewsPage(props: {
               <TableHead>提交人</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>评论数</TableHead>
+              <TableHead>评审时长</TableHead>
               <TableHead>创建时间</TableHead>
               <TableHead className="text-right">详情</TableHead>
             </TableRow>
@@ -198,18 +226,23 @@ export default async function ReviewsPage(props: {
           <TableBody>
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
+                <TableCell colSpan={10} className="text-center text-muted-foreground">
                   暂无记录
                 </TableCell>
               </TableRow>
             )}
-            {rows.map((r) => (
+            {rows.map((r, i) => (
               <TableRow key={r.id} className={cn(r.status === "running" && "bg-accent/40")}>
                 <TableCell>{r.id}</TableCell>
                 <TableCell className="font-medium">{r.projectName}</TableCell>
                 <TableCell>{r.triggerType}</TableCell>
                 <TableCell className="font-mono text-xs">
-                  {r.branch ?? "-"}
+                  <div>
+                    {r.branch ?? "-"}
+                    {commitCounts[i] != null && (
+                      <span className="ml-1.5 text-muted-foreground">· {commitCounts[i]} 次提交</span>
+                    )}
+                  </div>
                   <div className="text-muted-foreground">
                     {r.commitSha ? shortRef(r.commitSha) : `${shortRef(r.fromRef)} → ${shortRef(r.toRef)}`}
                   </div>
@@ -236,10 +269,14 @@ export default async function ReviewsPage(props: {
                   </div>
                 </TableCell>
                 <TableCell>
-                  <div className="flex flex-col items-start gap-1">
-                    <span>{r.commentsCount ?? "-"}</span>
-                    <SeverityBadges raw={r.severityCounts} />
-                  </div>
+                  <CommentBreakdown
+                    total={r.commentsCount}
+                    severityRaw={r.severityCounts}
+                    categoryRaw={r.categoryCounts}
+                  />
+                </TableCell>
+                <TableCell className="text-xs">
+                  {reviewDuration(r.startedAt, r.finishedAt) ?? "-"}
                 </TableCell>
                 <TableCell className="text-xs">
                   <LocalTime utc={r.createdAt} />

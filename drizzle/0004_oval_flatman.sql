@@ -1,0 +1,1 @@
+ALTER TABLE `review_records` ADD `commit_count` integer;

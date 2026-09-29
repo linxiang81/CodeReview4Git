@@ -5,6 +5,7 @@ import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
 import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
+import { formatDurationMs } from "@/lib/format"
 import { highlight } from "@/components/shiki-code"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
 import { Badge } from "@/components/ui/badge"
@@ -23,11 +24,6 @@ import fs from "node:fs"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
-
-function formatMs(ms: number): string {
-  const s = Math.round(ms / 1000)
-  return s >= 60 ? `${Math.floor(s / 60)}m${s % 60}s` : `${s}s`
-}
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
@@ -188,7 +184,7 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
               <StatItem label="模型" value={detail.meta.model ?? "-"} />
               <StatItem
                 label="耗时"
-                value={detail.tokens.elapsed ?? (detail.summary.elapsedMs ? formatMs(detail.summary.elapsedMs) : "-")}
+                value={detail.tokens.elapsed ?? (detail.summary.elapsedMs ? formatDurationMs(detail.summary.elapsedMs) : "-")}
               />
               <StatItem label="审核文件" value={String(detail.summary.filesReviewed ?? "-")} />
               <StatItem label="工具调用" value={String(detail.summary.toolCallsTotal ?? "-")} />

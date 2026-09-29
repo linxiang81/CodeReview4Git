@@ -8,6 +8,7 @@ import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
 import { runGit, fetchProject } from "@/lib/git"
+import { countScopeCommits, resolveRef } from "@/lib/git-scope"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewTimeoutMinutes } from "@/lib/settings"
@@ -205,10 +206,27 @@ async function runReview(
   // 空范围（如平台重发的测试事件 before==after）直接跳过
   if (fromRef && toRef && fromRef === toRef) {
     db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "empty_range", finishedAt: nowIso() })
+      .set({ status: "skipped", skipReason: "empty_range", commitCount: 0, finishedAt: nowIso() })
       .where(eq(reviewRecords.id, recordId))
       .run()
     return
+  }
+
+  // 采集本次范围的提交数（best-effort：失败留空，不影响审核流程）
+  try {
+    const commitCount = await countScopeCommits(project.localPath, {
+      from: fromRef,
+      to: toRef,
+      commitSha: record.commitSha,
+    })
+    if (commitCount != null) {
+      db.update(reviewRecords)
+        .set({ commitCount })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+    }
+  } catch {
+    // 采集失败忽略
   }
 
   // push 触发时校验引用存在
@@ -239,7 +257,7 @@ async function runReview(
   try {
     let tip = record.commitSha ?? record.toRef ?? null
     if (tip && record.triggerType === "manual_branch") {
-      tip = await resolveLocalRef(project.localPath, tip)
+      tip = await resolveRef(project.localPath, tip)
     }
     if (tip) {
       const show = await runGit([
@@ -324,8 +342,8 @@ async function runReview(
     let fromEff = fromRef
     let toEff = toRef
     if (record.triggerType === "manual_branch") {
-      const rf = await resolveLocalRef(project.localPath, fromRef)
-      const rt = await resolveLocalRef(project.localPath, toRef)
+      const rf = await resolveRef(project.localPath, fromRef)
+      const rt = await resolveRef(project.localPath, toRef)
       if (!rf || !rt) {
         markFailed(recordId, `无法解析分支引用: ${!rf ? fromRef : toRef}（fetch 后仍不存在）`)
         return
@@ -462,21 +480,6 @@ function captureSessionUuid(
 }
 
 type OcrResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean }
-
-async function resolveLocalRef(localPath: string, ref: string): Promise<string | null> {
-  const local = await runGit(["-C", localPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
-  if (local.code === 0) return ref
-  const remote = await runGit([
-    "-C",
-    localPath,
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    `origin/${ref}^{commit}`,
-  ])
-  if (remote.code === 0) return `origin/${ref}`
-  return null
-}
 
 function spawnOcr(args: string[], timeoutMin: number): Promise<OcrResult> {
   return new Promise((resolve) => {
