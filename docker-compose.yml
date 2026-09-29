@@ -1,0 +1,35 @@
+services:
+  cr4g:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        OCR_VERSION: ${OCR_VERSION:-1.12.10}
+    image: codereview4git:local
+    container_name: codereview4git
+    restart: unless-stopped
+    init: true # 回收 OCR / git 子进程僵尸
+    stop_grace_period: 2m # 单次审核最长可到 120 分钟，停机宽限期给足
+    ports:
+      - "${HOST_PORT:-37031}:37031"
+    environment:
+      NODE_ENV: production
+      PORT: 37031
+      DATA_DIR: /app/data
+      BASE_URL: ${BASE_URL:-http://localhost:37031}
+      CRED_MASTER_KEY: ${CRED_MASTER_KEY:?必须在项目根 .env 或 shell 中设置 CRED_MASTER_KEY}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - cr4g-data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:37031/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  cr4g-data:
+    # 固定卷名（不带 compose 项目前缀），与 docker/README.md 里纯 docker 路径的
+    # `docker volume create cr4g-data` 及备份/恢复命令保持同一个名字。
+    name: cr4g-data

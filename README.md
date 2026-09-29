@@ -41,6 +41,8 @@ CRED_MASTER_KEY=<64 位十六进制>
 # DATA_DIR=D:\data\cr4g
 ```
 
+> 完整变量清单与说明见根目录 [`.env.example`](.env.example)（`cp .env.example .env` 即得可用模板，含 `PORT`、`DATA_DIR`、`ALLOWED_DEV_ORIGINS` 与 Docker/Compose 专用的 `TZ`、`HOST_PORT`、`OCR_VERSION`）。
+
 > `data/` 整个目录已被 `.gitignore` 排除，克隆仓库、原始审核输出与数据库绝不入库。
 
 ### 启动
@@ -52,6 +54,10 @@ npm start          # 通过自定义 Node server 启动（默认端口 37031，P
 ```
 
 首次启动自动完成：数据库迁移、创建初始 admin（随机密码打印到控制台，首登强制改密）、启动审核 worker 与代码提交统计 cron。
+
+### Docker 部署
+
+镜像构建、`docker compose`、卷与备份、镜像内置 OCR 说明见 [`docker/README.md`](docker/README.md)。
 
 ### Gitea/GitLab Webhook 注意事项
 

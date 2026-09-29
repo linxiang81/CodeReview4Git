@@ -1,0 +1,38 @@
+# 依赖与构建产物：由镜像内 npm ci / next build 重新生成
+node_modules
+.next
+out
+build
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# 版本控制、编辑器与本地 agent 状态（.kilo 内含 worktree 副本，体积大且与构建无关）
+.git
+.gitignore
+.vscode
+.kilo
+.claude
+.playwright-cli
+.DS_Store
+Thumbs.db
+
+# 运行时数据目录（SQLite 库、克隆仓库、审核输出）：绝不能进构建上下文
+# 否则数据库会被打进镜像层，且命名卷首次挂载会用镜像内该路径内容初始化
+data
+
+# 测试产物
+.test_assets
+scripts/e2e-env.local.json
+docs/test-environments.md
+
+# 环境与密钥：构建期不参与，镜像内一律走运行期环境变量
+.env
+.env.*
+!.env.example
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
