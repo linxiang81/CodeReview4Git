@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gte, lte, like, or, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { isAnonymousViewAllowed } from "@/lib/settings"
 import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -43,7 +44,7 @@ export default async function ReviewsPage(props: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
   const me = await getSessionUser()
-  if (!me) redirect("/login")
+  if (!me && !isAnonymousViewAllowed()) redirect("/login")
   const sp = await props.searchParams
   const from = sp.from || ""
   const to = sp.to || ""

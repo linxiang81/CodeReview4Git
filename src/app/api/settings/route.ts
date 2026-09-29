@@ -3,7 +3,7 @@ import { z } from "zod"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
-import { getReportPeriod, setSetting, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
 
 export async function GET(request: Request) {
   try {
@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
       systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
       systemFeishuSecret: map.get(SETTING_KEYS.systemFeishuSecret) ?? "",
+      allowAnonymousView: isAnonymousViewAllowed(),
     },
   })
 }
@@ -38,6 +39,7 @@ const putSchema = z.object({
   systemDingtalkSecret: z.string().max(128).optional(),
   systemFeishuUrl: z.string().max(512).optional(),
   systemFeishuSecret: z.string().max(128).optional(),
+  allowAnonymousView: z.boolean().optional(),
 })
 
 export async function PUT(request: Request) {
@@ -80,6 +82,8 @@ export async function PUT(request: Request) {
   if (d.systemFeishuUrl !== undefined) setSetting(SETTING_KEYS.systemFeishuUrl, d.systemFeishuUrl)
   if (d.systemFeishuSecret !== undefined)
     setSetting(SETTING_KEYS.systemFeishuSecret, d.systemFeishuSecret)
+  if (d.allowAnonymousView !== undefined)
+    setSetting(SETTING_KEYS.allowAnonymousView, d.allowAnonymousView ? "true" : "false")
   if (d.weeklyCron !== undefined) {
     // cron 表达式变更后热更新调度，无需重启
     const { restartCron } = await import("@/lib/cron")

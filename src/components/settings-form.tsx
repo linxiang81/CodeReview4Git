@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
 
 type Settings = {
   baseUrl: string
@@ -23,6 +24,7 @@ type Settings = {
   systemDingtalkSecret: string
   systemFeishuUrl: string
   systemFeishuSecret: string
+  allowAnonymousView: boolean
 }
 
 export function SettingsForm({ initial }: { initial: Settings }) {
@@ -52,6 +54,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           systemDingtalkSecret: s.systemDingtalkSecret,
           systemFeishuUrl: s.systemFeishuUrl,
           systemFeishuSecret: s.systemFeishuSecret,
+          allowAnonymousView: s.allowAnonymousView,
         }),
       })
       const data = await res.json()
@@ -82,6 +85,19 @@ export function SettingsForm({ initial }: { initial: Settings }) {
               value={s.reviewTimeoutMinutes}
               onChange={(e) => set("reviewTimeoutMinutes", e.target.value)}
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-anon">允许匿名查看审核信息</Label>
+            <div className="flex h-9 items-center">
+              <Switch
+                id="s-anon"
+                checked={s.allowAnonymousView}
+                onCheckedChange={(v) => set("allowAnonymousView", v)}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              开启后，未登录用户可访问仪表盘与审核记录（含详情），仅可查看不可操作；其余页面仍需登录。
+            </p>
           </div>
         </CardContent>
       </Card>

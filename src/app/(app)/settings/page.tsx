@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
-import { getReportPeriod, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, isAnonymousViewAllowed, SETTING_KEYS } from "@/lib/settings"
 import { SettingsForm } from "@/components/settings-form"
 
 export const dynamic = "force-dynamic"
@@ -24,6 +24,7 @@ export default async function SettingsPage() {
     systemDingtalkSecret: map.get(SETTING_KEYS.systemDingtalkSecret) ?? "",
     systemFeishuUrl: map.get(SETTING_KEYS.systemFeishuUrl) ?? "",
     systemFeishuSecret: map.get(SETTING_KEYS.systemFeishuSecret) ?? "",
+    allowAnonymousView: isAnonymousViewAllowed(),
   }
 
   return (

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
+import { isAnonymousViewAllowed } from "@/lib/settings"
 import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
 import { highlight } from "@/components/shiki-code"
@@ -43,7 +44,7 @@ function StatItem({ label, value }: { label: string; value: string }) {
 
 export default async function ReviewDetailPage(props: { params: Promise<{ id: string }> }) {
   const me = await getSessionUser()
-  if (!me) redirect("/login")
+  if (!me && !isAnonymousViewAllowed()) redirect("/login")
   const { id } = await props.params
   const recordId = Number(id)
   const db = getDb()
@@ -171,7 +172,7 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
           {record.reportPath && !detail && (
             <p className="text-sm text-muted-foreground">报告数据不可用</p>
           )}
-          {(record.status === "failed" || record.status === "skipped") && (
+          {me && (record.status === "failed" || record.status === "skipped") && (
             <RetryButton recordId={record.id} />
           )}
         </CardContent>

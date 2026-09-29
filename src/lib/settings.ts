@@ -12,6 +12,7 @@ export const SETTING_KEYS = {
   systemDingtalkSecret: "system_dingtalk_secret",
   systemFeishuUrl: "system_feishu_webhook_url",
   systemFeishuSecret: "system_feishu_secret",
+  allowAnonymousView: "allow_anonymous_view",
 } as const
 
 export function getSetting(key: string): string | null {
@@ -46,4 +47,9 @@ export function getReviewTimeoutMinutes(): number {
 /** 定时推送内容周期；非法/缺失回退 current。每次 cron 触发时实时读取。 */
 export function getReportPeriod(): ReportPeriod {
   return getSetting(SETTING_KEYS.weeklyReportPeriod) === "previous" ? "previous" : "current"
+}
+
+/** 是否允许匿名（未登录）查看仪表盘与审核记录；默认关闭。 */
+export function isAnonymousViewAllowed(): boolean {
+  return getSetting(SETTING_KEYS.allowAnonymousView) === "true"
 }
