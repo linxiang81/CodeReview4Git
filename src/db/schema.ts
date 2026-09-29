@@ -72,6 +72,7 @@ export const reviewRecords = sqliteTable("review_records", {
   errorMessage: text("error_message"),
   commentsCount: integer("comments_count"),
   commitCount: integer("commit_count"),
+  commitsJson: text("commits_json"),
   severityCounts: text("severity_counts"),
   categoryCounts: text("category_counts"),
   ocrSessionUuid: text("ocr_session_uuid"),

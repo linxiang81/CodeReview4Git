@@ -5,6 +5,7 @@ import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
 import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
+import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/lib/commit-log"
 import { formatDurationMs } from "@/lib/format"
 import { highlight } from "@/components/shiki-code"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
@@ -35,6 +36,19 @@ function StatItem({ label, value }: { label: string; value: string }) {
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-sm font-medium">{value}</p>
     </div>
+  )
+}
+
+function CommitRow({ entry }: { entry: CommitEntry }) {
+  return (
+    <p className="flex items-baseline gap-2 text-sm">
+      <span className="w-16 shrink-0 font-mono text-muted-foreground">
+        {entry.sha.slice(0, 7)}
+      </span>
+      <span className="min-w-0 break-words">
+        {entry.message || <span className="text-muted-foreground">-</span>}
+      </span>
+    </p>
   )
 }
 
@@ -82,6 +96,9 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
   const severityCounts: Counts | null = detail?.severityCounts ?? parseCountsJson(record.severityCounts)
   const categoryCounts: Counts | null = detail?.categoryCounts ?? parseCountsJson(record.categoryCounts)
   const hasReport = record.status === "success" && detail !== null
+
+  const commitSnap = parseCommitLogSnapshot(record.commitsJson)
+  const commitParts = commitSnap ? commitDisplayParts(commitSnap) : null
 
   const statusLabel: Record<string, string> = {
     queued: "排队中",
@@ -173,6 +190,25 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
           )}
         </CardContent>
       </Card>
+
+      {commitParts && commitSnap && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">提交记录 ({commitSnap.total})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            {commitParts.head.map((e, i) => (
+              <CommitRow key={`${e.sha || i}`} entry={e} />
+            ))}
+            {commitParts.omitted > 0 && (
+              <p className="text-left text-xs text-muted-foreground">
+                ⋯ 已省略 {commitParts.omitted} 次提交记录 ⋯
+              </p>
+            )}
+            {commitParts.tail != null && <CommitRow entry={commitParts.tail} />}
+          </CardContent>
+        </Card>
+      )}
 
       {hasReport && detail && (
         <Card>

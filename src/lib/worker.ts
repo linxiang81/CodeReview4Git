@@ -8,7 +8,7 @@ import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
 import { runGit, fetchProject } from "@/lib/git"
-import { countScopeCommits, resolveRef } from "@/lib/git-scope"
+import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewTimeoutMinutes } from "@/lib/settings"
@@ -222,6 +222,20 @@ async function runReview(
     if (commitCount != null) {
       db.update(reviewRecords)
         .set({ commitCount })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+    }
+  } catch {
+    // 采集失败忽略
+  }
+
+  // 采集范围内提交列表快照（best-effort：失败留空，不影响审核流程）
+  try {
+    const scope = reviewScopeFromRecord(record)
+    const snap = scope ? await collectScopeCommitLog(project.localPath, scope) : null
+    if (snap) {
+      db.update(reviewRecords)
+        .set({ commitsJson: JSON.stringify(snap) })
         .where(eq(reviewRecords.id, recordId))
         .run()
     }

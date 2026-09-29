@@ -1,0 +1,1 @@
+ALTER TABLE `review_records` ADD `commits_json` text;
