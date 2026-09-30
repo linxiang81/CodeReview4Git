@@ -11,9 +11,16 @@ ARG NODE_IMAGE=node:24-trixie-slim
 ARG OCR_VERSION=1.12.10
 
 FROM ${NODE_IMAGE} AS base
+# HOSTNAME 必须钉成 0.0.0.0：Next 生成的 standalone server.js 用 process.env.HOSTNAME 决定监听
+# 地址，而 Docker 默认把 HOSTNAME 设成容器 ID，于是只绑容器主机名 —— 端口发布（走容器 IP）照常
+# 正常，容器内 127.0.0.1:37031 却 ECONNREFUSED，HEALTHCHECK 因此永远 unhealthy。
+# KEEP_ALIVE_TIMEOUT：同一份 server.js 用它覆盖 keepAliveTimeout（默认 10ms 太短），
+# 1000ms 与根目录 server.js 保持一致。
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production \
     PORT=37031 \
+    HOSTNAME=0.0.0.0 \
+    KEEP_ALIVE_TIMEOUT=1000 \
     DATA_DIR=/app/data \
     HOME=/root \
     OCR_NO_UPDATE=1
@@ -30,19 +37,13 @@ RUN npm ci --include=dev
 
 FROM deps AS builder
 # 刻意不复制 .env：BASE_URL 等是运行期读取，构建期不参与渲染决策
-COPY next.config.ts tsconfig.json postcss.config.mjs server.js ./
+COPY next.config.ts tsconfig.json postcss.config.mjs ./
 COPY src ./src
 COPY public ./public
 COPY drizzle ./drizzle
-RUN npm run build
-
-# 运行期依赖（--omit=dev）；带编译工具链以便 better-sqlite3 拉不到预编译时源码兜底，
-# 工具链只存在于本层，不会进入 runner。
-FROM base AS prod-deps
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# .next/cache 是 turbopack/webpack 的构建缓存（~87MB），只对下一次 build 有用，运行期一行都
+# 读不到。必须在 builder 阶段删：留到 runner 里 rm 只会加一层 whiteout，层体积一分不减。
+RUN npm run build && rm -rf .next/cache
 
 FROM base AS runner
 # git：clone/fetch/diff；openssh-client：SSH 凭据；ca-certificates：HTTPS 调 LLM 网关；
@@ -56,25 +57,49 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 内置 OCR：npm 全局包（静态 Go 二进制 + JS 启动器），PATH 内可直接调用。
 # ocr config set 物化 /root/.opencodereview/config.json —— src/lib/ocr-config.ts 的
 # readFileSync 无兜底，文件缺失会让首个审核任务报 ENOENT，故必须构建期生成并当场断言。
+# 装完顺手删 npm + corepack：运行期只有 node server.js 与 ocr/git 子进程，既不装包也不自更新
+# （OCR_NO_UPDATE=1），镜像里不留包管理器少一条被利用后落地载荷的路。
+# 但别指望它省体积：这些字节在基础镜像那一层，删除只在本层留 whiteout，实际占用一分不减。
+# 断言用 test ! -e 而不是 `! command -v npm`：同一条 RUN 里刚跑过 npm，shell 的命令哈希表
+# 里还留着旧路径，command -v 会照报不误（删除其实已生效）。
 ARG OCR_VERSION
 RUN npm i -g "@alibaba-group/open-code-review@${OCR_VERSION}" \
     && npm cache clean --force \
     && ocr version \
     && mkdir -p /root/.opencodereview/sessions \
     && ocr config set custom_providers._init.url https://example.com/v1 \
-    && test -f /root/.opencodereview/config.json
+    && test -f /root/.opencodereview/config.json \
+    && rm -rf /usr/local/lib/node_modules/npm \
+              /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npm.cmd /usr/local/bin/npx \
+              /usr/local/bin/corepack \
+    && test ! -e /usr/local/bin/npm \
+    && test ! -e /usr/local/lib/node_modules/npm
 
-# next.config.ts 未开 output: standalone，必须带 .next + 完整 node_modules + server.js
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY --from=builder /app/.next ./.next
+# next.config.ts 开了 output: 'standalone'：只带 tracing 出的运行时文件（~64MB，含按需
+# 收窄的 node_modules），取代整份 node_modules（465MB）+ 完整 .next（99MB）。
+# 三条注意：
+# 1) standalone 不含 public 与 .next/static（设计上交给 CDN），必须手工 COPY；
+# 2) standalone 生成的 server.js 覆盖了本项目 server.js 的两条 HTTP 约定（Connection: close
+#    与 headersTimeout），改用 standalone-entry.js 包装它把行为补回来；
+# 3) 迁移目录 ./drizzle 是 cwd 相对路径（src/db/migrate.ts），必须整份 COPY：tracing 只带上了
+#    drizzle/meta/*.json，migrator 运行期 readdirSync + readFileSync 出来的 .sql 一个都没跟到，
+#    漏 COPY 的症状是启动即 "No file ./drizzle/0000_*.sql found in ./drizzle folder"。
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/drizzle ./drizzle
-COPY package.json next.config.ts tsconfig.json server.js ./
+COPY standalone-entry.js ./
+
+# 断言本地机密与数据没进镜像：.dockerignore 只挡构建上下文，NFT 静态分析是另一条独立通路，
+# 两者任一失效都可能把 .env（CRED_MASTER_KEY）或 data/app.db 打进层里 —— 后者还会被命名卷
+# 首次挂载拿去初始化，等于把开发库带进生产。
+RUN test ! -e /app/.env && test ! -e /app/data/app.db && test ! -d /app/.git
 
 RUN mkdir -p /app/data
 VOLUME ["/app/data"]
 EXPOSE 37031
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||37031)+'/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-# 直接 node server.js，不套 npm 包装：信号处理更直接，停机时能干净退出
-CMD ["node", "server.js"]
+# 直接 node standalone-entry.js，不套 npm 包装：信号处理更直接，停机时能干净退出
+CMD ["node", "standalone-entry.js"]

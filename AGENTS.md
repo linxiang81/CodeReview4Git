@@ -17,3 +17,54 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## 测试生成物
 
 **测试生成物**（截图、临时脚本、验证产物、导出文件等）一律放在 `.test_assets/` 目录下（已在 `.gitignore` 排除，不入库），**不得放在仓库根目录或其他入库路径**，以免污染 git 工作树、被误提交。例如使用 Playwright/截图工具时，输出文件名须带 `.test_assets/` 前缀（如 `.test_assets/<name>.png`）。
+
+## 文档分工
+
+写文档前先分清读者，避免把实现细节塞进使用者文档：
+
+| 文件 | 读者 | 内容 |
+| --- | --- | --- |
+| `README.md` | 使用者 / 部署者 | 功能、前置要求、`.env`、启动、LLM 配置、Docker 入口、安全说明 |
+| `docker/README.md` | 部署者 | 镜像构建与运行、compose、卷与备份、镜像内置 OCR、故障排查 |
+| `docs/p0-findings.md` | 开发者 | 环境实测结论（repoDir 映射规则、网络方向、OCR 参数等） |
+| `AGENTS.md`（本文件） | 开发者 / agent | 仓库结构、实现要点与踩坑、E2E 自测脚本、测试约定 |
+
+## 仓库结构
+
+```
+src/
+  app/
+    (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 代码提交 / LLM 配置 / 设置 / 用户
+    api/              # REST API（auth、projects、reviews、webhook、settings、reports…）
+    login|change-password/
+  components/         # UI 组件
+  db/                 # Drizzle schema 与迁移
+  lib/                # 业务库（worker、crypto、git、platforms、notify、reports、settings…）
+  proxy.ts            # 会话门禁（原 middleware，Next 16 更名 proxy）
+  instrumentation.ts  # 启动钩子：迁移、admin 初始化、worker、cron
+server.js             # 本机（npm run dev / npm start）用的自定义 Node server，Keep-Alive 调优
+standalone-entry.js   # 容器启动包装：包住 Next 生成的 standalone server.js，补回同样的 Keep-Alive 约定
+drizzle/              # 生成的 SQL 迁移
+scripts/e2e-gitea.mjs # Gitea 全链路自测
+docs/p0-findings.md   # 环境实测结论
+```
+
+启动入口有两套，别混：`server.js` 走 `next({ dev })` 完整构建（本机开发与 `npm start`）；镜像里走 `standalone-entry.js`，它包装 Next 生成的 `.next/standalone/server.js`（那份产物里没有本项目 `server.js` 的两条 HTTP 约定）。
+
+## 实现要点（踩坑记录）
+
+- **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现。shiki 默认 oniguruma 引擎运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，`@vercel/nft` 追不到，靠 `next.config.ts` 的 `outputFileTracingIncludes` 显式纳入
+- **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
+- **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
+- **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）
+- **drizzle 迁移与 cwd**：`migrationsFolder: "./drizzle"` 是 cwd 相对路径，standalone 产物里 tracing 只跟到 `drizzle/meta/*.json`，`.sql` 必须由 Dockerfile 整份 `COPY`
+- **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
+
+## E2E 自测脚本
+
+```bash
+node scripts/e2e-gitea.mjs
+# 可用环境变量覆盖：GITEA_URL / GITEA_TOKEN / GITEA_USER / SITE_URL / SITE_ADMIN / SITE_PASS / E2E_REPO
+```
+
+脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 站内报告页 → 通知内容 → 手动分支比较 → 代码提交手动推送。测试实例地址与凭据见 `docs/test-environments.md`；它会真的在 Gitea 上建仓并推送，只对测试实例使用。
