@@ -97,12 +97,15 @@ export function langFromPath(path: string): string {
   return EXT_LANG[ext] ?? "text"
 }
 
-/** 服务端语法高亮（github-light/github-dark 双主题，CSS 变量切换） */
+/** 服务端语法高亮（github-light/github-dark 双主题，CSS 变量切换）
+ * `rootStyle: false`：不带默认色，`<pre>` 不输出内联 style（含 background-color），
+ * 底色交给外层语义色；token 颜色仍由 defaultColor: false 提供的 CSS 变量承担 */
 export async function highlight(code: string, path: string): Promise<string> {
   const highlighter = await getHighlighter()
   return highlighter.codeToHtml(code, {
     lang: langFromPath(path),
     themes: { light: "github-light", dark: "github-dark" },
     defaultColor: false,
+    rootStyle: false,
   })
 }

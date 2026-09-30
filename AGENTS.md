@@ -54,6 +54,7 @@ docs/p0-findings.md   # 环境实测结论
 ## 实现要点（踩坑记录）
 
 - **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现。shiki 默认 oniguruma 引擎运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，`@vercel/nft` 追不到，靠 `next.config.ts` 的 `outputFileTracingIncludes` 显式纳入
+- **shiki 内联底色要靠 `rootStyle: false` 去掉**：`defaultColor: false` 只管 token span 的颜色，`<pre class="shiki">` 仍会输出内联 `style="background-color:#fff;--shiki-light-bg:#fff;..."`，CSS 无法覆盖内联样式，任何外层语义底色都会被它盖掉（表现为"原页有色、这里没色"）。`highlight()` 因此必须传 `rootStyle: false`，底色改由 `.report-code` 容器控制；`--shiki-*-bg` 变量随之无引用，可一并从 CSS 删除
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
 - **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）

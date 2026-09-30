@@ -7,6 +7,7 @@ import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
 import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/lib/commit-log"
 import { formatDurationMs } from "@/lib/format"
+import { countLines, existingLineStart } from "@/lib/code-block"
 import { highlight } from "@/components/shiki-code"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
 import { Badge } from "@/components/ui/badge"
@@ -87,6 +88,9 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
             suggestionHtml: c.suggestionCode
               ? await highlight(c.suggestionCode, c.path).catch(() => null)
               : null,
+            existingLines: c.existingCode ? countLines(c.existingCode) : null,
+            suggestionLines: c.suggestionCode ? countLines(c.suggestionCode) : null,
+            existingLineStart: existingLineStart(c.existingCode, c.startLine, c.endLine),
           })),
         ),
       })),

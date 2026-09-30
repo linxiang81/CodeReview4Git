@@ -110,34 +110,33 @@
   }
 }
 
-/* shiki 双主题：默认浅色，.dark 覆盖为深色变量 */
-.report-code .shiki,
+/* shiki 双主题：只取 token 颜色；pre 无内联底色，背景由 .report-code 的语义底色决定 */
 .report-code .shiki span {
   color: var(--shiki-light);
 }
-.dark .report-code .shiki,
 .dark .report-code .shiki span {
   color: var(--shiki-dark);
 }
+/* 代码内边距 + 长行折行（不横向滚动，保证行号列始终可见） */
 .report-code .shiki {
-  background-color: var(--shiki-light-bg);
+  padding: 0.625rem 0.75rem;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.dark .report-code .shiki {
-  background-color: var(--shiki-dark-bg);
+/* 行号：仅 has-lines 变体生成；起点由 --ln-start 给出（真实文件行号） */
+.report-code.has-lines .shiki code {
+  counter-reset: line var(--ln-start, 0);
 }
-
-/* shiki 行号 */
-.report-code .shiki code {
-  counter-reset: line;
-}
-.report-code .shiki .line::before {
+.report-code.has-lines .shiki .line::before {
   counter-increment: line;
   content: counter(line);
   display: inline-block;
-  width: 1.5rem;
-  margin-right: 1rem;
+  min-width: 1.75rem;
+  margin-right: 0.75rem;
   text-align: right;
   color: var(--muted-foreground);
-  opacity: 0.6;
+  opacity: 0.65;
   user-select: none;
 }

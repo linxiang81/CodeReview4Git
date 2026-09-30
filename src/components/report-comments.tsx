@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, type CSSProperties } from "react"
+import { Minus, Plus } from "lucide-react"
 import type { ReportComment } from "@/lib/report-detail"
 import {
   CATEGORY_ICON,
@@ -16,6 +17,9 @@ import { cn } from "@/lib/utils"
 export type RenderedComment = ReportComment & {
   existingHtml: string | null
   suggestionHtml: string | null
+  existingLines: number | null
+  suggestionLines: number | null
+  existingLineStart: number | null
 }
 
 export type RenderedGroup = {
@@ -24,6 +28,28 @@ export type RenderedGroup = {
 }
 
 const NEUTRAL_ICON = "⚪"
+
+/** 超过该行数则默认折叠 */
+const FOLD_LINE_THRESHOLD = 20
+
+/** 语义配色：现有=玫瑰（减），建议=翠绿（加）；图标冗余表达，不单靠颜色 */
+const TONE = {
+  existing: {
+    border: "border-rose-500/30 dark:border-rose-400/30",
+    header: "bg-rose-500/10 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300",
+    body: "bg-rose-500/[0.04] dark:bg-rose-400/[0.06]",
+    icon: Minus,
+  },
+  suggested: {
+    border: "border-emerald-500/30 dark:border-emerald-400/30",
+    header:
+      "bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+    body: "bg-emerald-500/[0.04] dark:bg-emerald-400/[0.06]",
+    icon: Plus,
+  },
+} as const
+
+type Tone = keyof typeof TONE
 
 /** 筛选项：选中全亮 + 描环，未选中降低透明度；统一中性色（图标承担语义） */
 function filterClassName(selected: boolean): string {
@@ -35,12 +61,64 @@ function filterClassName(selected: boolean): string {
   )
 }
 
-function CodeHtml({ html, label }: { html: string; label: string }) {
+/** 行区间提示：L8 / L6–12 */
+function lineRangeHint(startLine: number | null, endLine: number | null): string | null {
+  if (startLine == null) return null
+  return endLine != null && endLine !== startLine ? `L${startLine}–${endLine}` : `L${startLine}`
+}
+
+function CodeBlock({
+  html,
+  lines,
+  tone,
+  label,
+  hint,
+  lineStart,
+}: {
+  html: string
+  lines: number | null
+  tone: Tone
+  label: string
+  hint: string | null
+  lineStart: number | null
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const t = TONE[tone]
+  const Icon = t.icon
+  const numbered = lineStart != null
+  const foldable = lines != null && lines > FOLD_LINE_THRESHOLD
+
   return (
-    <div>
-      <p className="mb-1 text-[11px] font-medium text-muted-foreground">{label}</p>
+    <div className={cn("overflow-hidden rounded-md border", t.border)}>
       <div
-        className="report-code max-h-72 overflow-auto rounded-md border text-xs"
+        className={cn(
+          "flex items-center gap-1.5 border-b px-2 py-1 text-[11px] font-medium",
+          t.header,
+        )}
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="shrink-0">{label}</span>
+        {hint && <span className="font-mono opacity-70">{hint}</span>}
+        {foldable && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="ml-auto shrink-0 rounded px-1 underline-offset-2 hover:underline"
+          >
+            {expanded ? "收起" : `展开全部 (${lines} 行)`}
+          </button>
+        )}
+      </div>
+      <div
+        className={cn(
+          "report-code text-xs",
+          numbered && "has-lines",
+          t.body,
+          foldable && !expanded && "max-h-72 overflow-hidden",
+        )}
+        style={
+          lineStart != null ? ({ "--ln-start": lineStart - 1 } as CSSProperties) : undefined
+        }
         dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>
@@ -107,8 +185,34 @@ function CommentItem({ comment, index }: { comment: RenderedComment; index: numb
         <span className="font-mono text-xs break-all text-muted-foreground">{line}</span>
       </div>
       <p className="text-sm break-words whitespace-pre-wrap">{c.content}</p>
-      {c.existingHtml && <CodeHtml html={c.existingHtml} label="Existing Code" />}
-      {c.suggestionHtml && <CodeHtml html={c.suggestionHtml} label="Suggested Change" />}
+      {(c.existingHtml || c.suggestionHtml) && (
+        <div className="space-y-2">
+          {c.existingHtml && (
+            <CodeBlock
+              html={c.existingHtml}
+              lines={c.existingLines}
+              tone="existing"
+              label="现有代码"
+              hint={lineRangeHint(c.startLine, c.endLine)}
+              lineStart={c.existingLineStart}
+            />
+          )}
+          {c.suggestionHtml && (
+            <CodeBlock
+              html={c.suggestionHtml}
+              lines={c.suggestionLines}
+              tone="suggested"
+              label="建议修改"
+              hint={
+                lineRangeHint(c.startLine, c.endLine)
+                  ? `替换 ${lineRangeHint(c.startLine, c.endLine)}`
+                  : null
+              }
+              lineStart={null}
+            />
+          )}
+        </div>
+      )}
     </li>
   )
 }
