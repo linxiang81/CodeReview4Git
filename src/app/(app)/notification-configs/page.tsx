@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { asc, sql } from "drizzle-orm"
+import { asc, inArray, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { notificationConfigs, projectNotifyConfigs, systemNotifyConfigs } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
@@ -53,13 +53,24 @@ export default async function NotificationConfigsPage(props: {
     .offset((page - 1) * paging.pageSize)
     .all()
 
-  // 被项目或系统位引用的配置不允许删除
+  // 被项目或系统引用的配置不允许删除；只查本页这批 id，避免全表扫描
+  const pageIds = rows.map((r) => r.id)
   const usedIds = new Set<number>()
-  for (const r of db.select({ id: projectNotifyConfigs.configId }).from(projectNotifyConfigs).all()) {
-    usedIds.add(r.id)
-  }
-  for (const r of db.select({ id: systemNotifyConfigs.configId }).from(systemNotifyConfigs).all()) {
-    usedIds.add(r.id)
+  if (pageIds.length > 0) {
+    for (const r of db
+      .select({ id: projectNotifyConfigs.configId })
+      .from(projectNotifyConfigs)
+      .where(inArray(projectNotifyConfigs.configId, pageIds))
+      .all()) {
+      usedIds.add(r.id)
+    }
+    for (const r of db
+      .select({ id: systemNotifyConfigs.configId })
+      .from(systemNotifyConfigs)
+      .where(inArray(systemNotifyConfigs.configId, pageIds))
+      .all()) {
+      usedIds.add(r.id)
+    }
   }
 
   return (

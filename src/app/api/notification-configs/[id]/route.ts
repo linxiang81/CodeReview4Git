@@ -17,6 +17,12 @@ async function guard() {
   }
 }
 
+/** 路由参数 id → 正整数 id；非法时返回 400 而不是拿 NaN 去查库 */
+function parseConfigId(id: string): number | null {
+  const n = Number(id)
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
 const patchSchema = z.object({
   name: z.string().min(1).max(64).optional(),
   platform: z.enum(["dingtalk", "feishu"]).optional(),
@@ -29,7 +35,10 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/notificati
   const denied = await guard()
   if (denied) return denied
   const { id } = await ctx.params
-  const configId = Number(id)
+  const configId = parseConfigId(id)
+  if (configId === null) {
+    return NextResponse.json({ error: "配置 ID 无效" }, { status: 400 })
+  }
   let body: unknown
   try {
     body = await request.json()
@@ -68,7 +77,10 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/notificat
   const denied = await guard()
   if (denied) return denied
   const { id } = await ctx.params
-  const configId = Number(id)
+  const configId = parseConfigId(id)
+  if (configId === null) {
+    return NextResponse.json({ error: "配置 ID 无效" }, { status: 400 })
+  }
   const db = getDb()
   const config = db
     .select()
@@ -88,7 +100,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/notificatio
   const denied = await guard()
   if (denied) return denied
   const { id } = await ctx.params
-  const configId = Number(id)
+  const configId = parseConfigId(id)
+  if (configId === null) {
+    return NextResponse.json({ error: "配置 ID 无效" }, { status: 400 })
+  }
   const db = getDb()
   const config = db
     .select()

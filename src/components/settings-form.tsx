@@ -66,6 +66,9 @@ export function SettingsForm({
       const data = await res.json()
       setMsg(res.ok ? "已保存" : (data.error ?? "保存失败"))
       if (res.ok) router.refresh()
+    } catch (err) {
+      console.error("[settings] 保存失败", err)
+      setMsg("网络错误，请检查网络后重试")
     } finally {
       setLoading(false)
     }

@@ -144,12 +144,18 @@ const ncRes = await fetch(`${SITE_URL}/api/notification-configs`, {
 })
 const ncData = await ncRes.json()
 check("通知配置创建成功", ncRes.ok, ncData.id ? `id=${ncData.id}` : JSON.stringify(ncData))
+// 创建失败必须中断：否则会把空数组绑到项目，后续「审核通知已推送」断言失去意义
+if (!ncRes.ok || !ncData.id) {
+  console.error("通知配置创建失败，终止测试脚本")
+  process.exit(1)
+}
 const notifyConfigId = ncData.id
-await fetch(`${SITE_URL}/api/projects/${projectId}`, {
+const bindRes = await fetch(`${SITE_URL}/api/projects/${projectId}`, {
   method: "PATCH",
   headers: { "Content-Type": "application/json", Cookie: cookie },
-  body: JSON.stringify({ notifyConfigIds: notifyConfigId ? [notifyConfigId] : [] }),
+  body: JSON.stringify({ notifyConfigIds: [notifyConfigId] }),
 })
+check("项目绑定通知配置", bindRes.ok)
 
 // ---------- 本地推送场景 ----------
 const workdir = path.join(os.tmpdir(), `cr4g-e2e-${Date.now()}`)
@@ -315,14 +321,21 @@ const sysNcRes = await fetch(`${SITE_URL}/api/notification-configs`, {
   }),
 })
 const sysNcData = await sysNcRes.json()
+check("系统通知配置创建成功", sysNcRes.ok && !!sysNcData.id, sysNcData.id ? `id=${sysNcData.id}` : JSON.stringify(sysNcData))
+// 同上：创建失败必须中断，否则「代码提交推送到系统级渠道」断言必然失败且无诊断信息
+if (!sysNcRes.ok || !sysNcData.id) {
+  console.error("系统通知配置创建失败，终止测试脚本")
+  process.exit(1)
+}
 const sysNotifyConfigId = sysNcData.id
-await fetch(`${SITE_URL}/api/settings`, {
+const sysSetRes = await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
   headers: { "Content-Type": "application/json", Cookie: cookie },
   body: JSON.stringify({
-    systemReportNotifyConfigIds: sysNotifyConfigId ? [sysNotifyConfigId] : [],
+    systemReportNotifyConfigIds: [sysNotifyConfigId],
   }),
 })
+check("系统周报通知配置已绑定", sysSetRes.ok)
 function ymd(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 }

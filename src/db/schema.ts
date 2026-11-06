@@ -127,7 +127,11 @@ export const projectNotifyConfigs = sqliteTable(
       .notNull()
       .references(() => notificationConfigs.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.projectId, table.configId] })],
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.configId] }),
+    // SQLite 不为外键自动建索引；反向查「哪些配置被引用」走这个索引
+    index("project_notify_configs_config_id_idx").on(table.configId),
+  ],
 )
 
 /** 系统位 ↔ 通知配置 多对多；scope 区分用途：report=周报（定时+手动），alert=LLM 失效告警 */
@@ -139,7 +143,10 @@ export const systemNotifyConfigs = sqliteTable(
       .notNull()
       .references(() => notificationConfigs.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.scope, table.configId] })],
+  (table) => [
+    primaryKey({ columns: [table.scope, table.configId] }),
+    index("system_notify_configs_config_id_idx").on(table.configId),
+  ],
 )
 
 export const systemSettings = sqliteTable("system_settings", {

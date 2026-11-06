@@ -103,22 +103,23 @@ afterAll(() => {
 })
 
 describe("maskWebhookUrl", () => {
-  it("keeps host and last 6 chars of the access token", () => {
+  it("keeps only the host", () => {
     expect(maskWebhookUrl("https://oapi.dingtalk.com/robot/send?access_token=test-token")).toBe(
-      "oapi.dingtalk.com…123456",
+      "oapi.dingtalk.com",
     )
   })
 
-  it("falls back to the last path segment when there is no access_token param", () => {
+  it("keeps only the host for feishu-style path tokens", () => {
     expect(maskWebhookUrl("https://open.feishu.cn/open-apis/bot/v2/hook/test-token")).toBe(
-      "open.feishu.cn…123456",
+      "open.feishu.cn",
     )
   })
 
-  it("never leaks the full token", () => {
+  it("never leaks any part of the token", () => {
     const out = maskWebhookUrl("https://oapi.dingtalk.com/robot/send?access_token=supersecrettoken")
     expect(out).not.toContain("supersecrettoken")
     expect(out).not.toContain("access_token")
+    expect(out).not.toContain("robot/send")
   })
 
   it("returns a placeholder for unparsable input", () => {
@@ -154,8 +155,9 @@ describe("resolveNotifyConfig", () => {
     const id = addConfig({ name: "预览", url: "https://oapi.dingtalk.com/robot/send?access_token=xyz999" })
     const row = db.select().from(schema.notificationConfigs).where(eq(schema.notificationConfigs.id, id)).get()
     const preview = previewWebhookUrl(row!.webhookUrlEnc)
-    expect(preview).toBe("oapi.dingtalk.com…xyz999")
+    expect(preview).toBe("oapi.dingtalk.com")
     expect(preview).not.toContain("access_token")
+    expect(preview).not.toContain("xyz999")
   })
 })
 

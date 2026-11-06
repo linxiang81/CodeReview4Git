@@ -23,13 +23,14 @@ export type ResolvedNotifyConfig = {
   secret: string | null
 }
 
-/** 列表页用的脱敏地址：host + 尾 6 位，不含 scheme 与路径 */
+/**
+ * 列表页用的脱敏地址：只给主机名。
+ * path 与 query 里带的是 access_token / 飞书 hook token 等凭据材料，
+ * 连尾 6 位都不回显——主机名 + 名称 + 平台已足够区分配置。
+ */
 export function maskWebhookUrl(url: string): string {
   try {
-    const u = new URL(url)
-    const token = u.searchParams.get("access_token") ?? u.pathname.split("/").pop() ?? ""
-    const tail = token.slice(-6)
-    return tail ? `${u.host}…${tail}` : u.host
+    return new URL(url).host
   } catch {
     return "(地址无法解析)"
   }

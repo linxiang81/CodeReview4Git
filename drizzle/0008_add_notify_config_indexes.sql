@@ -1,0 +1,2 @@
+CREATE INDEX `project_notify_configs_config_id_idx` ON `project_notify_configs` (`config_id`);--> statement-breakpoint
+CREATE INDEX `system_notify_configs_config_id_idx` ON `system_notify_configs` (`config_id`);

@@ -106,6 +106,9 @@ export function CreateNotifyConfigButton() {
       setOpen(false)
       toast.success("通知配置已创建")
       router.refresh()
+    } catch (err) {
+      console.error("[notify-config] 创建失败", err)
+      setError("网络错误，请稍后重试")
     } finally {
       setLoading(false)
     }
@@ -230,6 +233,9 @@ export function EditNotifyConfigButton({ config }: { config: EditableNotifyConfi
       setOpen(false)
       toast.success("通知配置已保存")
       router.refresh()
+    } catch (err) {
+      console.error("[notify-config] 保存失败", err)
+      setError("网络错误，请稍后重试")
     } finally {
       setLoading(false)
     }
@@ -326,6 +332,9 @@ export function TestNotifyConfigButton({ configId }: { configId: number }) {
             const res = await fetch(`/api/notification-configs/${configId}`, { method: "POST" })
             const data = await res.json()
             setResult(`${data.ok ? "✓" : "✗"} ${data.message ?? ""}`)
+          } catch (err) {
+            console.error("[notify-config] 测试推送失败", err)
+            setResult("✗ 网络错误，请稍后重试")
           } finally {
             setLoading(false)
           }
@@ -359,6 +368,9 @@ export function DeleteNotifyConfigButton({ configId, inUse }: { configId: number
             const data = await res.json()
             toast.error(data.error ?? "删除失败")
           }
+        } catch (err) {
+          console.error("[notify-config] 删除失败", err)
+          toast.error("网络错误，请稍后重试")
         } finally {
           setLoading(false)
         }
