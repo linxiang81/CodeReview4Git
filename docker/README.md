@@ -131,7 +131,7 @@ docker compose down -v                 # 连数据卷一起删（不可恢复，
 | `ALLOWED_DEV_ORIGINS` | 仅开发 | `next.config.ts` 的 `allowedDevOrigins`，只在 `npm run dev` 下有意义，容器内无效 |
 | `OCR_NO_UPDATE` | 镜像内置 | 已固定为 `1`，关闭 OCR npm 启动器的后台自更新（见「OCR 说明」） |
 
-> `CRED_MASTER_KEY` 只用于加密项目凭据 / LLM Key / 通知加签密钥，**不参与登录校验**。更换它不会让 admin 密码失效，但库中已加密的凭据将无法解密（表现为 LLM 调用失败、SSH/HTTPS 克隆认证失败、钉钉加签校验失败）。
+> `CRED_MASTER_KEY` 只用于加密项目凭据 / LLM Key / 通知 Webhook 地址与加签密钥，**不参与登录校验**。更换它不会让 admin 密码失效，但库中已加密的凭据将无法解密（表现为 LLM 调用失败、SSH/HTTPS 克隆认证失败、钉钉加签校验失败、通知推送失败）。
 
 ---
 

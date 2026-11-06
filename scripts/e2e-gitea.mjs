@@ -131,11 +131,24 @@ const hookList = await giteaApi("GET", `/repos/${GITEA_USER}/${REPO_NAME}/hooks`
 const giteaHookId = hookList.data?.[0]?.id ?? null
 check("Gitea 侧 hook 存在", !!giteaHookId, `id=${giteaHookId}`)
 
-// 配置项目通知渠道指向 mock 钉钉
-await fetch(`${SITE_URL}/api/projects/${projectId}/notify-channel`, {
-  method: "PUT",
+// 创建通知配置指向 mock 钉钉，并绑定到项目
+const ncRes = await fetch(`${SITE_URL}/api/notification-configs`, {
+  method: "POST",
   headers: { "Content-Type": "application/json", Cookie: cookie },
-  body: JSON.stringify({ dingtalkWebhookUrl: "http://127.0.0.1:9899/dingtalk" }),
+  body: JSON.stringify({
+    name: "E2E-钉钉",
+    platform: "dingtalk",
+    webhookUrl: "http://127.0.0.1:9899/dingtalk",
+    enabled: true,
+  }),
+})
+const ncData = await ncRes.json()
+check("通知配置创建成功", ncRes.ok, ncData.id ? `id=${ncData.id}` : JSON.stringify(ncData))
+const notifyConfigId = ncData.id
+await fetch(`${SITE_URL}/api/projects/${projectId}`, {
+  method: "PATCH",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({ notifyConfigIds: notifyConfigId ? [notifyConfigId] : [] }),
 })
 
 // ---------- 本地推送场景 ----------
@@ -291,12 +304,23 @@ check("通知包含本站报告链接", expectUrl)
 
 // 场景 7：代码提交手动推送（临时指向 mock，结束后还原）
 const prevSettings = await (await fetch(`${SITE_URL}/api/settings`, { headers: { Cookie: cookie } })).json()
+const sysNcRes = await fetch(`${SITE_URL}/api/notification-configs`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Cookie: cookie },
+  body: JSON.stringify({
+    name: "E2E-系统钉钉",
+    platform: "dingtalk",
+    webhookUrl: "http://127.0.0.1:9899/system-ding",
+    enabled: true,
+  }),
+})
+const sysNcData = await sysNcRes.json()
+const sysNotifyConfigId = sysNcData.id
 await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
   headers: { "Content-Type": "application/json", Cookie: cookie },
   body: JSON.stringify({
-    systemDingtalkUrl: "http://127.0.0.1:9899/system-ding",
-    systemDingtalkSecret: "",
+    systemReportNotifyConfigIds: sysNotifyConfigId ? [sysNotifyConfigId] : [],
   }),
 })
 function ymd(d) {
@@ -323,10 +347,24 @@ await fetch(`${SITE_URL}/api/settings`, {
   method: "PUT",
   headers: { "Content-Type": "application/json", Cookie: cookie },
   body: JSON.stringify({
-    systemDingtalkUrl: prevSettings.settings?.systemDingtalkUrl || "",
-    systemDingtalkSecret: prevSettings.settings?.systemDingtalkSecret || "",
+    systemReportNotifyConfigIds: prevSettings.settings?.systemReportNotifyConfigIds ?? [],
   }),
 })
+// 清理临时通知配置（先解除项目绑定，否则删除会被 409 拦下）
+if (notifyConfigId) {
+  await fetch(`${SITE_URL}/api/projects/${projectId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ notifyConfigIds: [] }),
+  })
+}
+for (const cid of [notifyConfigId, sysNotifyConfigId]) {
+  if (!cid) continue
+  await fetch(`${SITE_URL}/api/notification-configs/${cid}`, {
+    method: "DELETE",
+    headers: { Cookie: cookie },
+  })
+}
 
 // 清理
 mockServer.close()

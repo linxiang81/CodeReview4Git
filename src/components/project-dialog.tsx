@@ -18,6 +18,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  NotifyConfigMultiSelect,
+  type NotifyConfigOption,
+} from "@/components/notify-config-multi-select"
 import { cn } from "@/lib/utils"
 
 type LlmOption = { id: number; name: string; modelName: string }
@@ -34,16 +38,9 @@ export type ProjectDialogProject = {
   status: string
 }
 
-export type ProjectDialogNotify = {
-  dingtalkUrl: string
-  feishuUrl: string
-  hasDingtalkSecret: boolean
-  hasFeishuSecret: boolean
-} | null
-
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
 
-const STEPS = ["仓库与认证", "审核与 Webhook", "通知渠道"]
+const STEPS = ["仓库与认证", "审核与 Webhook"]
 
 function StepIndicator({ current }: { current: number }) {
   return (
@@ -81,14 +78,16 @@ function StepIndicator({ current }: { current: number }) {
 export function ProjectDialog({
   mode,
   llmOptions,
+  notifyOptions,
+  notifyConfigIds,
   project,
-  notify,
   trigger,
 }: {
   mode: "create" | "edit"
   llmOptions: LlmOption[]
+  notifyOptions?: NotifyConfigOption[]
+  notifyConfigIds?: number[]
   project?: ProjectDialogProject
-  notify?: ProjectDialogNotify
   trigger: React.ReactNode
 }) {
   const router = useRouter()
@@ -115,11 +114,8 @@ export function ProjectDialog({
   const [hookCallbackUrl, setHookCallbackUrl] = useState("")
   const [hookLoading, setHookLoading] = useState(false)
 
-  // 第 3 步：通知渠道
-  const [dingtalkUrl, setDingtalkUrl] = useState(notify?.dingtalkUrl ?? "")
-  const [dingtalkSecret, setDingtalkSecret] = useState("")
-  const [feishuUrl, setFeishuUrl] = useState(notify?.feishuUrl ?? "")
-  const [feishuSecret, setFeishuSecret] = useState("")
+  // 通知配置多选（空数组 = 不通知）
+  const [selectedNotifyIds, setSelectedNotifyIds] = useState<number[]>(notifyConfigIds ?? [])
 
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -162,15 +158,13 @@ export function ProjectDialog({
         setSshKey("")
         setCreatedId(null)
         setLlmConfigId("")
+        setSelectedNotifyIds([])
       } else {
         setLlmConfigId(project?.llmConfigId ? String(project.llmConfigId) : "")
         setStatus(project?.status ?? "active")
+        setSelectedNotifyIds(notifyConfigIds ?? [])
         void loadWebhook(project!.id)
       }
-      setDingtalkUrl(notify?.dingtalkUrl ?? "")
-      setDingtalkSecret("")
-      setFeishuUrl(notify?.feishuUrl ?? "")
-      setFeishuSecret("")
       setOpen(true)
       return
     }
@@ -262,30 +256,6 @@ export function ProjectDialog({
     }
   }
 
-  function hasNotifyInput(): boolean {
-    return !!(dingtalkUrl || dingtalkSecret || feishuUrl || feishuSecret)
-  }
-
-  async function saveNotify(id: number): Promise<boolean> {
-    if (!hasNotifyInput()) return true
-    const res = await fetch(`/api/projects/${id}/notify-channel`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        dingtalkWebhookUrl: dingtalkUrl || null,
-        dingtalkSecret: dingtalkSecret || undefined,
-        feishuWebhookUrl: feishuUrl || null,
-        feishuSecret: feishuSecret || undefined,
-      }),
-    })
-    if (!res.ok) {
-      const data = await res.json()
-      setError(data.error ?? "通知渠道保存失败")
-      return false
-    }
-    return true
-  }
-
   async function confirm() {
     if (!projectId) return
     setConfirming(true)
@@ -297,6 +267,7 @@ export function ProjectDialog({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             llmConfigId: llmConfigId ? Number(llmConfigId) : null,
+            notifyConfigIds: selectedNotifyIds,
             status,
           }),
         })
@@ -315,7 +286,6 @@ export function ProjectDialog({
           setError(`克隆失败: ${cloneData.message ?? cloneData.error ?? "未知错误"}（项目已创建，可稍后在列表中重试同步）`)
           return
         }
-        if (!(await saveNotify(projectId))) return
         setConfirmDone(true)
         toast.success("项目创建完成")
       } else {
@@ -324,6 +294,7 @@ export function ProjectDialog({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             llmConfigId: llmConfigId ? Number(llmConfigId) : null,
+            notifyConfigIds: selectedNotifyIds,
             status,
           }),
         })
@@ -332,7 +303,6 @@ export function ProjectDialog({
           setError(data.error ?? "保存失败")
           return
         }
-        if (!(await saveNotify(projectId))) return
         setConfirmDone(true)
         toast.success("项目已保存")
       }
@@ -354,7 +324,7 @@ export function ProjectDialog({
           <DialogDescription>
             {isCreate
               ? "第 1 步测试连接通过后即创建项目，克隆在最后确认时执行"
-              : "仓库与认证创建后锁定；LLM、Webhook、通知渠道可调整"}
+              : "仓库与认证创建后锁定；LLM、Webhook、通知配置可调整"}
           </DialogDescription>
         </DialogHeader>
         <StepIndicator current={step} />
@@ -524,6 +494,18 @@ export function ProjectDialog({
                 ))}
               </select>
             </div>
+            <div className="space-y-1.5">
+              <Label>审核结果通知</Label>
+              <NotifyConfigMultiSelect
+                idPrefix="pd-notify"
+                options={notifyOptions ?? []}
+                value={selectedNotifyIds}
+                onChange={setSelectedNotifyIds}
+              />
+              <p className="text-xs text-muted-foreground">
+                可多选；全部不勾选表示不推送通知。通知配置在「通知配置」页面维护。
+              </p>
+            </div>
             <div className="flex h-9 items-center justify-between">
               <Label htmlFor="pd-status">自动审核</Label>
               <Switch
@@ -590,59 +572,6 @@ export function ProjectDialog({
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setStep(1)}>
-                上一步
-              </Button>
-              <Button onClick={() => setStep(3)}>下一步</Button>
-            </DialogFooter>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="pd-ding-url">钉钉机器人 Webhook</Label>
-              <Input
-                id="pd-ding-url"
-                placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
-                value={dingtalkUrl}
-                onChange={(e) => setDingtalkUrl(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="pd-ding-secret">
-                钉钉加签密钥{notify?.hasDingtalkSecret ? "（已配置，留空保持不变）" : "（可选）"}
-              </Label>
-              <Input
-                id="pd-ding-secret"
-                type="password"
-                value={dingtalkSecret}
-                onChange={(e) => setDingtalkSecret(e.target.value)}
-                autoComplete="new-password"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="pd-fs-url">飞书机器人 Webhook</Label>
-              <Input
-                id="pd-fs-url"
-                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
-                value={feishuUrl}
-                onChange={(e) => setFeishuUrl(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="pd-fs-secret">
-                飞书加签密钥{notify?.hasFeishuSecret ? "（已配置，留空保持不变）" : "（可选）"}
-              </Label>
-              <Input
-                id="pd-fs-secret"
-                type="password"
-                value={feishuSecret}
-                onChange={(e) => setFeishuSecret(e.target.value)}
-                autoComplete="new-password"
-              />
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setStep(2)} disabled={confirming}>
                 上一步
               </Button>
               <Button onClick={confirm} disabled={confirming}>

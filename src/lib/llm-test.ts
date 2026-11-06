@@ -20,7 +20,7 @@ export async function testLlmConnection(target: LlmConnectionTarget): Promise<Ll
         messages: [{ role: "user", content: "ping" }],
         max_tokens: 8,
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(40000),
     })
     if (res.status === 401 || res.status === 403) {
       return { ok: false, message: `认证失败 (HTTP ${res.status})` }

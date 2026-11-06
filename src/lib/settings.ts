@@ -8,10 +8,6 @@ export const SETTING_KEYS = {
   reviewTimeoutMinutes: "review_timeout_minutes",
   weeklyCron: "weekly_cron",
   weeklyReportPeriod: "weekly_report_period",
-  systemDingtalkUrl: "system_dingtalk_webhook_url",
-  systemDingtalkSecret: "system_dingtalk_secret",
-  systemFeishuUrl: "system_feishu_webhook_url",
-  systemFeishuSecret: "system_feishu_secret",
   allowAnonymousView: "allow_anonymous_view",
 } as const
 

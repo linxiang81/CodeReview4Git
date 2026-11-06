@@ -34,12 +34,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ```
 src/
   app/
-    (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 代码提交 / LLM 配置 / 设置 / 用户
+    (app)/            # 登录后页面：仪表盘 / 项目 / 审核 / 代码提交 / LLM 配置 / 通知配置 / 设置 / 用户
     api/              # REST API（auth、projects、reviews、webhook、settings、reports…）
     login|change-password/
   components/         # UI 组件
   db/                 # Drizzle schema 与迁移
-  lib/                # 业务库（worker、crypto、git、platforms、notify、reports、settings…）
+  lib/                # 业务库（worker、crypto、git、platforms、notify、notification-configs、reports、settings…）
   proxy.ts            # 会话门禁（原 middleware，Next 16 更名 proxy）
   instrumentation.ts  # 启动钩子：迁移、admin 初始化、worker、cron
 server.js             # 本机（npm run dev / npm start）用的自定义 Node server，Keep-Alive 调优
@@ -60,6 +60,7 @@ docs/p0-findings.md   # 环境实测结论
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）
 - **drizzle 迁移与 cwd**：`migrationsFolder: "./drizzle"` 是 cwd 相对路径，standalone 产物里 tracing 只跟到 `drizzle/meta/*.json`，`.sql` 必须由 Dockerfile 整份 `COPY`
 - **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
+- **通知配置（notification_configs）**：可复用的钉钉/飞书机器人，一条 = 一个平台；`webhook_url_enc` 与 `secret_enc` 都加密存储且**不回显**（编辑时留空 = 保持不变，列表只给 host + 尾 6 位脱敏预览）。使用处是多选：`project_notify_configs`（项目 ↔ 配置）与 `system_notify_configs`（scope=`report`/`alert` ↔ 配置），**全不选 = 不通知**。停用（`enabled=0`）的配置仍要显示在选择列表里（标注「已停用」），只是发送时跳过——**不静默清空绑定**
 
 ## E2E 自测脚本
 

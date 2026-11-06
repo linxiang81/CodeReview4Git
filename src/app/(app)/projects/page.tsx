@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import { asc, eq, sql } from "drizzle-orm"
 import { getDb } from "@/db"
-import { llmConfigs, notifyChannels, projects } from "@/db/schema"
+import { llmConfigs, notificationConfigs, projectNotifyConfigs, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
@@ -56,15 +56,19 @@ export default async function ProjectsPage(props: {
     .all()
   const channelRows = db
     .select({
-      projectId: notifyChannels.projectId,
-      dingtalkWebhookUrl: notifyChannels.dingtalkWebhookUrl,
-      dingtalkSecretEnc: notifyChannels.dingtalkSecretEnc,
-      feishuWebhookUrl: notifyChannels.feishuWebhookUrl,
-      feishuSecretEnc: notifyChannels.feishuSecretEnc,
+      projectId: projectNotifyConfigs.projectId,
+      configId: projectNotifyConfigs.configId,
+      name: notificationConfigs.name,
     })
-    .from(notifyChannels)
+    .from(projectNotifyConfigs)
+    .innerJoin(notificationConfigs, eq(projectNotifyConfigs.configId, notificationConfigs.id))
     .all()
-  const channelMap = new Map(channelRows.map((c) => [c.projectId, c]))
+  const channelMap = new Map<number, string[]>()
+  for (const c of channelRows) {
+    const list = channelMap.get(c.projectId) ?? []
+    list.push(c.name)
+    channelMap.set(c.projectId, list)
+  }
 
   const isAdmin = me.role === "admin"
   const llmOptions = isAdmin
@@ -87,6 +91,27 @@ export default async function ProjectsPage(props: {
     }
   }
 
+  // 通知配置多选选项（含已停用的，便于编辑时保留既有绑定）
+  const notifyOptions = isAdmin
+    ? db
+        .select({
+          id: notificationConfigs.id,
+          name: notificationConfigs.name,
+          platform: notificationConfigs.platform,
+          enabled: notificationConfigs.enabled,
+        })
+        .from(notificationConfigs)
+        .orderBy(asc(notificationConfigs.id))
+        .all()
+    : []
+  // 各项目已绑定的通知配置 id
+  const notifyIdsByProject = new Map<number, number[]>()
+  for (const c of channelRows) {
+    const list = notifyIdsByProject.get(c.projectId) ?? []
+    list.push(c.configId)
+    notifyIdsByProject.set(c.projectId, list)
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -95,6 +120,7 @@ export default async function ProjectsPage(props: {
           <ProjectDialog
             mode="create"
             llmOptions={llmOptions}
+            notifyOptions={notifyOptions}
             trigger={<Button>添加项目</Button>}
           />
         )}
@@ -109,6 +135,7 @@ export default async function ProjectsPage(props: {
               <TableHead>平台</TableHead>
               <TableHead>认证</TableHead>
               <TableHead>LLM</TableHead>
+              <TableHead>通知</TableHead>
               <TableHead>状态</TableHead>
               {isAdmin && <TableHead className="text-right">操作</TableHead>}
             </TableRow>
@@ -116,7 +143,7 @@ export default async function ProjectsPage(props: {
           <TableBody>
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={isAdmin ? 8 : 7} className="text-center text-muted-foreground">
+                <TableCell colSpan={isAdmin ? 9 : 8} className="text-center text-muted-foreground">
                   暂无项目
                 </TableCell>
               </TableRow>
@@ -134,6 +161,9 @@ export default async function ProjectsPage(props: {
                 <TableCell>{p.platform}</TableCell>
                 <TableCell>{p.authType.toUpperCase()}</TableCell>
                 <TableCell>{p.llmConfigId ? (llmName.get(p.llmConfigId) ?? p.llmConfigId) : "-"}</TableCell>
+                <TableCell className="max-w-[14rem] truncate text-xs">
+                  {(channelMap.get(p.id) ?? []).join("、") || "-"}
+                </TableCell>
                 <TableCell>
                   <Badge variant={p.localPath ? "outline" : "secondary"}>
                     {p.localPath ? "已克隆" : "未克隆"}
@@ -146,16 +176,8 @@ export default async function ProjectsPage(props: {
                         mode="edit"
                         project={p}
                         llmOptions={llmOptions}
-                        notify={
-                          channelMap.has(p.id)
-                            ? {
-                                dingtalkUrl: channelMap.get(p.id)!.dingtalkWebhookUrl ?? "",
-                                feishuUrl: channelMap.get(p.id)!.feishuWebhookUrl ?? "",
-                                hasDingtalkSecret: !!channelMap.get(p.id)!.dingtalkSecretEnc,
-                                hasFeishuSecret: !!channelMap.get(p.id)!.feishuSecretEnc,
-                              }
-                            : null
-                        }
+                        notifyOptions={notifyOptions}
+                        notifyConfigIds={notifyIdsByProject.get(p.id) ?? []}
                         trigger={
                           <Button variant="outline" size="sm">
                             编辑

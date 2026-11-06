@@ -1,11 +1,16 @@
 import crypto from "node:crypto"
 import { eq } from "drizzle-orm"
-import { getDb } from "@/db"
-import { notifyChannels, projects, reviewRecords, systemSettings } from "@/db/schema"
-import { decryptSecret } from "@/lib/crypto"
+import { getDb, type Db } from "@/db"
+import { projects, reviewRecords } from "@/db/schema"
 import { getBaseUrl } from "@/lib/settings"
 import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
 import { commitLine } from "@/lib/commit-info"
+import {
+  listEnabledProjectNotifyConfigs,
+  listEnabledSystemNotifyConfigs,
+  type NotifyScope,
+  type ResolvedNotifyConfig,
+} from "@/lib/notification-configs"
 
 type NotifyResult = { ok: boolean; message: string }
 
@@ -151,55 +156,61 @@ export async function sendFeishu(
   return { ok: true, message: "飞书推送成功" }
 }
 
-function safeDecrypt(enc: string): string | null {
-  try {
-    return decryptSecret(enc)
-  } catch {
-    return null
-  }
-}
-
 function cryptoHmacSha256Feishu(timestamp: string, secret: string): string {
   return crypto.createHmac("sha256", `${timestamp}\n${secret}`).update("").digest("base64")
 }
 
-export async function sendReviewNotification(recordId: number): Promise<NotifyResult[]> {
-  const db = getDb()
-  const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
-  if (!record) return []
-  const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
-  if (!project) return []
-  const channel = db.select().from(notifyChannels).where(eq(notifyChannels.projectId, project.id)).get()
+/** 按通知配置的平台分派一次推送 */
+async function sendViaConfig(
+  cfg: ResolvedNotifyConfig,
+  title: string,
+  markdown: string,
+  text: string,
+): Promise<NotifyResult> {
+  if (cfg.platform === "dingtalk") {
+    return sendDingtalk(cfg.webhookUrl, cfg.secret, title, markdown)
+  }
+  return sendFeishu(cfg.webhookUrl, cfg.secret, title, text)
+}
+
+/** 向一批通知配置推送；已停用的配置在解析阶段就被过滤掉 */
+async function sendToConfigs(
+  configs: ResolvedNotifyConfig[],
+  title: string,
+  markdown: string,
+  text: string,
+): Promise<NotifyResult[]> {
   const results: NotifyResult[] = []
-  if (channel) {
-    const msg = buildReviewMessage(record, project)
-    if (channel.dingtalkWebhookUrl) {
-      const dingSecret = channel.dingtalkSecretEnc ? safeDecrypt(channel.dingtalkSecretEnc) : null
-      results.push(await sendDingtalk(channel.dingtalkWebhookUrl, dingSecret, msg.title, msg.markdown))
-    }
-    if (channel.feishuWebhookUrl) {
-      const feishuSecret = channel.feishuSecretEnc ? safeDecrypt(channel.feishuSecretEnc) : null
-      results.push(await sendFeishu(channel.feishuWebhookUrl, feishuSecret, msg.title, msg.text))
-    }
+  for (const cfg of configs) {
+    results.push(await sendViaConfig(cfg, title, markdown, text))
   }
   return results
 }
 
-export async function sendSystemNotification(title: string, markdown: string, text: string): Promise<NotifyResult[]> {
-  const db = getDb()
-  const rows = db.select().from(systemSettings).all()
-  const map = new Map(rows.map((r) => [r.key, r.value]))
-  const results: NotifyResult[] = []
-  const dingUrl = map.get("system_dingtalk_webhook_url") ?? null
-  const dingSecret = map.get("system_dingtalk_secret") ?? null
-  const feishuUrl = map.get("system_feishu_webhook_url") ?? null
-  const feishuSecret = map.get("system_feishu_secret") ?? null
-  if (dingUrl) {
-    results.push(await sendDingtalk(dingUrl, dingSecret, title, markdown))
+export async function sendReviewNotification(recordId: number, db: Db = getDb()): Promise<NotifyResult[]> {
+  const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
+  if (!record) return []
+  const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
+  if (!project) return []
+  const configs = listEnabledProjectNotifyConfigs(project.id, db)
+  if (configs.length === 0) return []
+  const msg = buildReviewMessage(record, project)
+  return sendToConfigs(configs, msg.title, msg.markdown, msg.text)
+}
+
+export async function sendSystemNotification(
+  scope: NotifyScope,
+  title: string,
+  markdown: string,
+  text: string,
+  db: Db = getDb(),
+): Promise<NotifyResult[]> {
+  const configs = listEnabledSystemNotifyConfigs(scope, db)
+  if (configs.length === 0) {
+    console.log(`[notify:system] ${title}: 未配置 ${scope} 通知，跳过`)
+    return []
   }
-  if (feishuUrl) {
-    results.push(await sendFeishu(feishuUrl, feishuSecret, title, text))
-  }
+  const results = await sendToConfigs(configs, title, markdown, text)
   for (const r of results) {
     console.log(`[notify:system] ${title}: ${r.ok ? "✓" : "✗"} ${r.message}`)
   }

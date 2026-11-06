@@ -2,9 +2,10 @@ import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
-import { projects, reviewRecords, pushEvents, notifyChannels } from "@/db/schema"
+import { projects, reviewRecords, pushEvents, projectNotifyConfigs } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { encryptSecret } from "@/lib/crypto"
+import { findMissingConfigIds, setProjectNotifyConfigs } from "@/lib/notification-configs"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import fs from "node:fs"
@@ -28,6 +29,8 @@ const patchSchema = z.object({
   defaultBranch: z.string().optional().nullable(),
   authType: z.enum(["https", "ssh"]).optional(),
   llmConfigId: z.number().int().positive().optional().nullable(),
+  // 通知配置多选；空数组 = 不通知
+  notifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
   status: z.enum(["active", "disabled"]).optional(),
   username: z.string().optional().nullable(),
   password: z.string().optional().nullable(),
@@ -55,7 +58,16 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
-  const { name, platform, apiBaseUrl, defaultBranch, authType, llmConfigId, status, username, password, sshKey } = parsed.data
+  const { name, platform, apiBaseUrl, defaultBranch, authType, llmConfigId, notifyConfigIds, status, username, password, sshKey } = parsed.data
+  if (notifyConfigIds !== undefined) {
+    const missing = findMissingConfigIds(notifyConfigIds, db)
+    if (missing.length > 0) {
+      return NextResponse.json(
+        { error: `通知配置不存在: ${missing.join(", ")}` },
+        { status: 400 },
+      )
+    }
+  }
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
   if (platform !== undefined) updates.platform = platform
@@ -69,6 +81,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   if (sshKey !== undefined) updates.sshKeyEnc = sshKey ? encryptSecret(sshKey) : null
   if (Object.keys(updates).length > 0) {
     db.update(projects).set(updates).where(eq(projects.id, projectId)).run()
+  }
+  if (notifyConfigIds !== undefined) {
+    setProjectNotifyConfigs(projectId, notifyConfigIds, db)
   }
   return NextResponse.json({ ok: true })
 }
@@ -94,7 +109,7 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
 
   db.delete(reviewRecords).where(eq(reviewRecords.projectId, projectId)).run()
   db.delete(pushEvents).where(eq(pushEvents.projectId, projectId)).run()
-  db.delete(notifyChannels).where(eq(notifyChannels.projectId, projectId)).run()
+  db.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
   db.delete(projects).where(eq(projects.id, projectId)).run()
 
   if (project.localPath) {

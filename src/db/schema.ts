@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core"
+import { sqliteTable, text, integer, index, primaryKey } from "drizzle-orm/sqlite-core"
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -102,14 +102,45 @@ export const pushEvents = sqliteTable(
   (table) => [index("push_events_received_at_idx").on(table.receivedAt)],
 )
 
-export const notifyChannels = sqliteTable("notify_channels", {
+/**
+ * 可复用的通知配置（一条 = 一个平台的一个机器人）。
+ * webhook 地址与加签密钥都加密存储，不回显到前端。
+ */
+export const notificationConfigs = sqliteTable("notification_configs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  dingtalkWebhookUrl: text("dingtalk_webhook_url"),
-  dingtalkSecretEnc: text("dingtalk_secret_enc"),
-  feishuWebhookUrl: text("feishu_webhook_url"),
-  feishuSecretEnc: text("feishu_secret_enc"),
+  name: text("name").notNull(),
+  platform: text("platform", { enum: ["dingtalk", "feishu"] }).notNull(),
+  webhookUrlEnc: text("webhook_url_enc").notNull(),
+  secretEnc: text("secret_enc"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
 })
+
+/** 项目 ↔ 通知配置 多对多；全不选 = 不通知 */
+export const projectNotifyConfigs = sqliteTable(
+  "project_notify_configs",
+  {
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    configId: integer("config_id")
+      .notNull()
+      .references(() => notificationConfigs.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.configId] })],
+)
+
+/** 系统位 ↔ 通知配置 多对多；scope 区分用途：report=周报（定时+手动），alert=LLM 失效告警 */
+export const systemNotifyConfigs = sqliteTable(
+  "system_notify_configs",
+  {
+    scope: text("scope", { enum: ["report", "alert"] }).notNull(),
+    configId: integer("config_id")
+      .notNull()
+      .references(() => notificationConfigs.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.scope, table.configId] })],
+)
 
 export const systemSettings = sqliteTable("system_settings", {
   key: text("key").primaryKey(),

@@ -14,20 +14,28 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import {
+  NotifyConfigMultiSelect,
+  type NotifyConfigOption,
+} from "@/components/notify-config-multi-select"
 
 type Settings = {
   baseUrl: string
   reviewTimeoutMinutes: string
   weeklyCron: string
   weeklyReportPeriod: "current" | "previous"
-  systemDingtalkUrl: string
-  systemDingtalkSecret: string
-  systemFeishuUrl: string
-  systemFeishuSecret: string
+  systemReportNotifyConfigIds: number[]
+  systemAlertNotifyConfigIds: number[]
   allowAnonymousView: boolean
 }
 
-export function SettingsForm({ initial }: { initial: Settings }) {
+export function SettingsForm({
+  initial,
+  notifyOptions,
+}: {
+  initial: Settings
+  notifyOptions: NotifyConfigOption[]
+}) {
   const router = useRouter()
   const [s, setS] = useState<Settings>(initial)
   const [msg, setMsg] = useState<string | null>(null)
@@ -50,10 +58,8 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
           weeklyCron: s.weeklyCron,
           weeklyReportPeriod: s.weeklyReportPeriod,
-          systemDingtalkUrl: s.systemDingtalkUrl,
-          systemDingtalkSecret: s.systemDingtalkSecret,
-          systemFeishuUrl: s.systemFeishuUrl,
-          systemFeishuSecret: s.systemFeishuSecret,
+          systemReportNotifyConfigIds: s.systemReportNotifyConfigIds,
+          systemAlertNotifyConfigIds: s.systemAlertNotifyConfigIds,
           allowAnonymousView: s.allowAnonymousView,
         }),
       })
@@ -132,34 +138,34 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       </Card>
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">系统级通知渠道（周报与告警）</CardTitle>
+          <CardTitle className="text-base">系统通知配置</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="s-ding">钉钉机器人 Webhook</Label>
-            <Input id="s-ding" value={s.systemDingtalkUrl} onChange={(e) => set("systemDingtalkUrl", e.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="s-ding-sec">钉钉加签密钥</Label>
-            <Input
-              id="s-ding-sec"
-              type="password"
-              value={s.systemDingtalkSecret}
-              onChange={(e) => set("systemDingtalkSecret", e.target.value)}
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>代码提交统计推送</Label>
+            <NotifyConfigMultiSelect
+              idPrefix="s-report-notify"
+              options={notifyOptions}
+              value={s.systemReportNotifyConfigIds}
+              onChange={(v) => set("systemReportNotifyConfigIds", v)}
+              emptyHint="暂无通知配置，请先到「通知配置」页面创建"
             />
+            <p className="text-xs text-muted-foreground">
+              定时周报与页面手动推送共用这一组；不勾选任何配置表示不推送。
+            </p>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="s-feishu">飞书机器人 Webhook</Label>
-            <Input id="s-feishu" value={s.systemFeishuUrl} onChange={(e) => set("systemFeishuUrl", e.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="s-feishu-sec">飞书加签密钥</Label>
-            <Input
-              id="s-feishu-sec"
-              type="password"
-              value={s.systemFeishuSecret}
-              onChange={(e) => set("systemFeishuSecret", e.target.value)}
+          <div className="space-y-1.5">
+            <Label>LLM 失效告警</Label>
+            <NotifyConfigMultiSelect
+              idPrefix="s-alert-notify"
+              options={notifyOptions}
+              value={s.systemAlertNotifyConfigIds}
+              onChange={(v) => set("systemAlertNotifyConfigIds", v)}
+              emptyHint="暂无通知配置，请先到「通知配置」页面创建"
             />
+            <p className="text-xs text-muted-foreground">
+              审核因 LLM 失效而失败时推送到这一组；不勾选任何配置表示不推送。
+            </p>
           </div>
         </CardContent>
       </Card>

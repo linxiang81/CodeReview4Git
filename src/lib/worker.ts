@@ -438,6 +438,7 @@ async function runReview(
       const base = getBaseUrl()
       const text = `项目「${project.name}」审核失败：${failure}\n详情: ${base}/reviews/${recordId}`
       await sendSystemNotification(
+        "alert",
         "LLM 失效告警",
         `**LLM 失效告警**\n\n${text}`,
         text,
