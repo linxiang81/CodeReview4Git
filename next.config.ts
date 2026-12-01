@@ -9,6 +9,11 @@ const nextConfig: NextConfig = {
   // dev server 默认只允许 localhost 访问 dev-only 端点（HMR WS 等）；
   // 非 localhost 主机访问时 WS 被拒 → turbopack dev 不 hydrate → 登录表单退化为原生 GET → 弹回登录页
   allowedDevOrigins,
+  // 声明本仓库的 Next 升级由 agent 流程执行（`next upgrade --agent=security`），
+  // 便于 Next 识别升级来源并跳过交互式确认。
+  experimental: {
+    agentUpgrade: "security",
+  },
   // 生产镜像只打包 tracing 出的运行时文件（.next/standalone + .next/static + public），
   // 不再把整份 node_modules（465MB）与完整 .next（99MB）塞进镜像。运行期入口由
   // Dockerfile 覆写成 standalone-entry.js 包装 Next 生成的 server.js。
