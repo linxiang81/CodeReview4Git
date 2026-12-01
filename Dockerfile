@@ -8,7 +8,7 @@
 # bookworm（Debian 12）只有 2.39，会在 runner 层的版本断言处直接构建失败。
 ARG NODE_IMAGE=node:24-trixie-slim
 # OCR CLI 版本，构建期锁定；升级改这里并重建镜像。
-ARG OCR_VERSION=1.12.10
+ARG OCR_VERSION=1.14.6
 
 FROM ${NODE_IMAGE} AS base
 # HOSTNAME 必须钉成 0.0.0.0：Next 生成的 standalone server.js 用 process.env.HOSTNAME 决定监听

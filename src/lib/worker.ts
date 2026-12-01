@@ -389,11 +389,16 @@ async function runReview(
 
   const outputJson = readJsonSafe(outputPath)
 
-  if (result.code === 0 && outputJson) {
+  // OCR v1.14.6 起，partial（有文件因超时/供应商错误失败）也以非 0 退出，
+  // 但报告已完整落盘。以 manifest 的 terminal_state 判定报告是否可用，
+  // 而不是以退出码判定，避免丢掉已经生成的评论。
+  const reportUsable = isUsableOcrReport(outputJson, result.code)
+  if (reportUsable && outputJson) {
     const commentsCount = countComments(outputJson)
     const sessionUuid = captureSessionUuid(outputJson, project.localPath, beforeSessions)
     const stats = aggregateComments(outputJson.comments)
     const ocrStatus = typeof outputJson.status === "string" ? outputJson.status : null
+    const partialNote = summarizePartialFailure(outputJson)
     if (ocrStatus === "skipped") {
       const msg = typeof outputJson.message === "string" ? outputJson.message : "OCR 跳过"
       db.update(reviewRecords)
@@ -405,6 +410,7 @@ async function runReview(
           categoryCounts: JSON.stringify(stats.category),
           ocrSessionUuid: sessionUuid,
           reportPath: outputPath,
+          errorMessage: partialNote,
           finishedAt: nowIso(),
         })
         .where(eq(reviewRecords.id, recordId))
@@ -419,6 +425,9 @@ async function runReview(
         categoryCounts: JSON.stringify(stats.category),
         ocrSessionUuid: sessionUuid,
         reportPath: outputPath,
+        // partial 时退出码非 0，但报告可用：把失败详情留在 errorMessage 里，
+        // 页面与通知据此提示"部分文件未覆盖"，而非当作整场失败。
+        errorMessage: partialNote,
         finishedAt: nowIso(),
       })
       .where(eq(reviewRecords.id, recordId))
@@ -475,6 +484,53 @@ function countComments(output: Record<string, unknown>): number {
   const comments = output.comments
   if (Array.isArray(comments)) return comments.length
   return 0
+}
+
+/**
+ * OCR 报告的可用性判定。
+ *
+ * OCR v1.14.6 改了退出码契约（`reviewManifestRequiresNonZeroExit`）：只要有任一
+ * 文件因超时/供应商错误失败（partial），进程就以非 0 退出，即使报告已完整落盘。
+ * v1.12.10 只有"全部失败"才非 0。站点把退出码直接当成功与否的依据
+ * （`result.code === 0 && outputJson`），因此升级后部分文件超时会从 success
+ * 变成 failed，而报告页要求 `status === "success"` 才渲染 —— 已经生成的评论
+ * 会被整段丢弃。
+ *
+ * 判定规则：
+ * - 退出码 0：报告可用（沿用升级前语义，不因 manifest 缺失而误判失败）；
+ * - 退出码非 0：改看 manifest 的 terminal_state —— 非 "failed"（即
+ *   complete / partial / skipped）说明报告已落盘可用，"failed" 表示什么都没
+ *   覆盖到，报告无价值，仍按失败处理。
+ */
+export function isUsableOcrReport(
+  output: Record<string, unknown> | null,
+  exitCode: number | null,
+): boolean {
+  if (!output) return false
+  if (exitCode === 0) return true
+  const manifest = output.manifest as Record<string, unknown> | undefined
+  const terminal = manifest?.terminal_state
+  if (typeof terminal !== "string") return false
+  return terminal !== "failed"
+}
+
+/** 从 OCR 报告里提取"部分失败"的摘要，供页面与通知展示 */
+export function summarizePartialFailure(output: Record<string, unknown> | null): string | null {
+  if (!output) return null
+  const manifest = output.manifest as Record<string, unknown> | undefined
+  if (!manifest) return null
+  const coverage = manifest.coverage as Record<string, unknown> | undefined
+  if (!coverage) return null
+  const failed = Array.isArray(coverage.failed) ? (coverage.failed as unknown[]) : []
+  const selected = Array.isArray(coverage.selected) ? coverage.selected.length : 0
+  if (failed.length === 0) return null
+  const kinds = new Set<string>()
+  for (const item of failed) {
+    const cls = (item as Record<string, unknown> | undefined)?.classification
+    if (typeof cls === "string" && cls) kinds.add(cls)
+  }
+  const detail = kinds.size > 0 ? `（${[...kinds].join(", ")}）` : ""
+  return `部分文件审核失败：${failed.length}/${selected}${detail}`
 }
 
 function captureSessionUuid(

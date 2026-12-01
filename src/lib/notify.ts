@@ -57,6 +57,8 @@ export function buildReviewMessage(
       markdown: true,
     })
     if (categoryLine) lines.push(`**类别**: ${categoryLine}`)
+    // partial：报告可用但有文件未覆盖成功，提示接收方避免误以为全量审过
+    if (record.errorMessage) lines.push(`**提示**: ${record.errorMessage}`)
   }
   if (record.status === "failed" && record.errorMessage) {
     lines.push(`**失败原因**: ${record.errorMessage}`)

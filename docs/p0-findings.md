@@ -39,6 +39,17 @@ env: OCR_LLM_URL / OCR_LLM_TOKEN / OCR_LLM_MODEL
 - 空范围（before==after）输出 `status: skipped, message: "Review skipped: no items were selected."`，`source_artifact_sha256` 为空串 SHA。
 - 已知 OCR 内部特性：当 base 提交本身是纯 gitlink（无 .gitmodules 的悬空子模块）提交时，区间产物可能为空导致跳过（人工构造场景，真实仓库罕见）。
 
+### 4.1 超时与退出码（v1.12.10 → v1.14.6 有破坏性变更）
+
+- `--timeout` 是**每个并发子任务（file group）的预算**（分钟），`0 = 不限`；实际值还要乘以 effort 的 review rounds（low/medium/high = 1/2/3，默认 medium=2）。所以站点传的 120 实际是**每组 240 分钟**。
+- 单请求超时另算：`OCR_LLM_TIMEOUT` 或 provider 的 `timeout_sec`（秒），**OCR 默认 300s**；本项目在 `src/lib/ocr-config.ts` 固定写 `timeout_sec: 600`。
+- **退出码契约在 v1.14.6 变了**（`reviewManifestRequiresNonZeroExit`）：
+  - v1.12.10：只有"全部选中项失败"才非 0 退出；partial（部分文件超时/供应商失败）退 0。
+  - v1.14.6：**任何 operational 失败（timeout / provider / configuration / panic / unknown）都非 0 退出**，partial 也一样；只有纯 budget 类失败仍退 0。
+  - 实测（v1.14.6，provider 失败）：进程 exit 1，但 JSON 已完整落盘（`status: "failed"`、`manifest.terminal_state: "failed"`）。
+  - ⇒ **不能拿退出码判成功**。站点改为按 `manifest.terminal_state` 判定（`src/lib/worker.ts` 的 `isUsableOcrReport`）：非 `failed` 即报告可用，partial 记 success 并把失败详情写进 `errorMessage`。
+- app 层还有一道硬杀：`worker.ts` 的 `setTimeout((timeoutMin + 5) 分钟)` → Windows `taskkill /T /F`。硬杀时 OCR 的原子写（同目录 `.ocr-out-*` 临时文件 + Close 时 rename）不提交，`data/reviews/<id>.json` 不存在，**且会残留临时文件**。
+
 ## 5. repoDir 映射规则（实测确认，⚠️ 曾纠偏一次）
 
 ```

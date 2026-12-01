@@ -177,6 +177,10 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
           {record.status === "failed" && record.errorMessage && (
             <p className="text-sm text-destructive">失败原因: {record.errorMessage}</p>
           )}
+          {record.status === "success" && record.errorMessage && (
+            // partial：报告可用，但有文件未覆盖成功（OCR v1.14.6 起 partial 也非 0 退出）
+            <p className="text-sm text-muted-foreground">提示: {record.errorMessage}</p>
+          )}
           {record.status === "skipped" && record.skipReason && (
             <p className="text-sm text-muted-foreground">跳过原因: {record.skipReason}</p>
           )}
