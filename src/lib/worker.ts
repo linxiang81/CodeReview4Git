@@ -324,8 +324,9 @@ async function runReview(
         markFailed(recordId, `项目所选 LLM 配置「${llm.name}」已停用`)
         return
       }
+      const language = getReviewLanguage()
       try {
-        ensureSiteProvider(llm, getReviewLanguage())
+        ensureSiteProvider(llm, language)
       } catch (e) {
         markFailed(recordId, `写入 OCR 全局配置失败: ${(e as Error).message}`)
         return

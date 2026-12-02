@@ -39,6 +39,7 @@ export function SettingsForm({
 }) {
   const router = useRouter()
   const [s, setS] = useState<Settings>(initial)
+  const [languageEdited, setLanguageEdited] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -57,9 +58,7 @@ export function SettingsForm({
         body: JSON.stringify({
           baseUrl: s.baseUrl,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
-          reviewLanguage: initial.reviewLanguage === null && !s.reviewLanguage?.trim()
-            ? undefined
-            : s.reviewLanguage,
+          reviewLanguage: languageEdited ? s.reviewLanguage : undefined,
           weeklyCron: s.weeklyCron,
           weeklyReportPeriod: s.weeklyReportPeriod,
           systemReportNotifyConfigIds: s.systemReportNotifyConfigIds,
@@ -69,7 +68,10 @@ export function SettingsForm({
       })
       const data = await res.json()
       setMsg(res.ok ? "已保存" : (data.error ?? "保存失败"))
-      if (res.ok) router.refresh()
+      if (res.ok) {
+        setLanguageEdited(false)
+        router.refresh()
+      }
     } catch (err) {
       console.error("[settings] 保存失败", err)
       setMsg("网络错误，请检查网络后重试")
@@ -104,13 +106,17 @@ export function SettingsForm({
             <Input
               id="s-review-language"
               value={s.reviewLanguage ?? ""}
-              onChange={(e) => set("reviewLanguage", e.target.value)}
+              onChange={(e) => {
+                set("reviewLanguage", e.target.value)
+                setLanguageEdited(true)
+              }}
               placeholder="例如：简体中文、English、日本語"
               maxLength={64}
+              disabled={loading}
               aria-describedby="s-review-language-help"
             />
             <p id="s-review-language-help" className="text-xs text-muted-foreground">
-              首次配置前沿用 OCR 的语言设置。清空已保存的语言可恢复 OCR 默认行为。
+              后续审核使用此语言。清空后恢复 OCR 自身的语言设置。
             </p>
           </div>
           <div className="space-y-2">

@@ -110,18 +110,6 @@ describe("ensureSiteProvider", () => {
     expect(providers["site-llm-7"].timeout_sec).toBe(600)
   })
 
-  it.each([["日本語", "日本語"], ["", undefined]])("applies the site language %j", (language, expected) => {
-    ensureSiteProvider({
-      id: 1,
-      name: "x",
-      baseUrl: "https://example.com/v1",
-      apiKeyEnc: encryptSecret("sk"),
-      modelName: "m",
-    }, language)
-
-    expect(readWritten().language).toBe(expected)
-  })
-
   it("writes atomically via tmp file + rename", () => {
     ensureSiteProvider({
       id: 2,
@@ -133,6 +121,36 @@ describe("ensureSiteProvider", () => {
 
     expect(written!.path).toBe(tmpPath)
     expect(renamed).toEqual({ from: tmpPath, to: cfgPath })
+  })
+})
+
+describe("site language override", () => {
+  function apply(language: string) {
+    ensureSiteProvider({
+      id: 1,
+      name: "x",
+      baseUrl: "https://example.com/v1",
+      apiKeyEnc: encryptSecret("sk"),
+      modelName: "m",
+    }, language)
+    const cfg = readWritten()
+    fixture = JSON.stringify(cfg)
+    return cfg
+  }
+
+  it.each(["简体中文", undefined])("restores the original OCR language %j after repeated overrides", (original) => {
+    fixture = JSON.stringify({ language: original })
+    expect(apply(" English ").language).toBe("English")
+    expect(apply("日本語").language).toBe("日本語")
+    const cleared = apply("")
+    expect(cleared.language).toBe(original)
+    expect(cleared).not.toHaveProperty("codeReview4GitLanguage")
+  })
+
+  it("preserves independent OCR settings when clearing an untracked override or after an external change", () => {
+    expect(apply("").language).toBe("简体中文")
+    fixture = JSON.stringify({ ...apply("English"), language: "French" })
+    expect(apply("").language).toBe("French")
   })
 })
 

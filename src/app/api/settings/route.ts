@@ -36,6 +36,7 @@ const putSchema = z.object({
   reviewTimeoutMinutes: z.number().int().min(1).max(10080).optional(),
   reviewLanguage: z.string()
     .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u, "审核输出语言必须为单行文本")
+    .refine((value) => value === "" || value.trim().length > 0, "审核输出语言不能只包含空白字符")
     .trim()
     .max(64)
     .optional(),

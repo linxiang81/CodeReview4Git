@@ -41,6 +41,7 @@ export function getReviewTimeoutMinutes(): number {
   return Number.isFinite(v) && v > 0 ? v : 120
 }
 
+/** null 表示从未配置，空字符串表示已清空站点覆盖。 */
 export function getReviewLanguage(): string | null {
   return getSetting(SETTING_KEYS.reviewLanguage)
 }

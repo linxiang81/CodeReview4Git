@@ -39,9 +39,21 @@ export function ensureSiteProvider(llm: SiteLlmRow, language: string | null = nu
     extra_body: { stream: true },
     timeout_sec: 600,
   }
-  // OCR 优先使用 config.json 的 language，再回退到环境变量和默认值。
-  if (language === "") delete cfg.language
-  else if (language !== null) cfg.language = language
+  // OCR 优先读取 config.json 的 language。把覆盖记录和配置一起原子写入。
+  const override = cfg.codeReview4GitLanguage
+  const ownsLanguage = typeof override?.applied === "string" && cfg.language === override.applied
+  const applied = language?.trim()
+  if (language === "") {
+    if (ownsLanguage) {
+      if (typeof override.previous === "string") cfg.language = override.previous
+      else delete cfg.language
+    }
+    delete cfg.codeReview4GitLanguage
+  } else if (applied) {
+    const previous = ownsLanguage ? override.previous : cfg.language
+    cfg.codeReview4GitLanguage = { previous: typeof previous === "string" ? previous : null, applied }
+    cfg.language = applied
+  }
   // 原子写入：临时文件 + rename，避免与 OCR 进程读取竞争
   const tmp = cfgPath + ".tmp"
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2))
