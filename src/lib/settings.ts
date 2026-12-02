@@ -6,6 +6,7 @@ import type { ReportPeriod } from "@/lib/report-range"
 export const SETTING_KEYS = {
   baseUrl: "BASE_URL",
   reviewTimeoutMinutes: "review_timeout_minutes",
+  reviewLanguage: "review_language",
   weeklyCron: "weekly_cron",
   weeklyReportPeriod: "weekly_report_period",
   allowAnonymousView: "allow_anonymous_view",
@@ -38,6 +39,10 @@ export function getBaseUrl(): string {
 export function getReviewTimeoutMinutes(): number {
   const v = Number(getSettingWithDefault(SETTING_KEYS.reviewTimeoutMinutes, "120"))
   return Number.isFinite(v) && v > 0 ? v : 120
+}
+
+export function getReviewLanguage(): string | null {
+  return getSetting(SETTING_KEYS.reviewLanguage)
 }
 
 /** 定时推送内容周期；非法/缺失回退 current。每次 cron 触发时实时读取。 */

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
-import { getReportPeriod, getSetting, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, getReviewLanguage, getSetting, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
 import {
   findMissingConfigIds,
   getSystemNotifyConfigIds,
@@ -21,6 +21,7 @@ export async function GET() {
     settings: {
       baseUrl: getSetting(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "",
       reviewTimeoutMinutes: getSetting(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
+      reviewLanguage: getReviewLanguage(),
       weeklyCron: getSetting(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
       weeklyReportPeriod: getReportPeriod(),
       systemReportNotifyConfigIds: getSystemNotifyConfigIds("report", db),
@@ -33,6 +34,11 @@ export async function GET() {
 const putSchema = z.object({
   baseUrl: z.string().url().optional(),
   reviewTimeoutMinutes: z.number().int().min(1).max(10080).optional(),
+  reviewLanguage: z.string()
+    .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u, "审核输出语言必须为单行文本")
+    .trim()
+    .max(64)
+    .optional(),
   weeklyCron: z.string().max(64).optional(),
   weeklyReportPeriod: z.enum(["current", "previous"]).optional(),
   systemReportNotifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
@@ -84,6 +90,7 @@ export async function PUT(request: Request) {
   if (d.baseUrl !== undefined) setSetting(SETTING_KEYS.baseUrl, d.baseUrl)
   if (d.reviewTimeoutMinutes !== undefined)
     setSetting(SETTING_KEYS.reviewTimeoutMinutes, String(d.reviewTimeoutMinutes))
+  if (d.reviewLanguage !== undefined) setSetting(SETTING_KEYS.reviewLanguage, d.reviewLanguage)
   if (d.weeklyCron !== undefined) setSetting(SETTING_KEYS.weeklyCron, d.weeklyCron)
   if (d.weeklyReportPeriod !== undefined)
     setSetting(SETTING_KEYS.weeklyReportPeriod, d.weeklyReportPeriod)

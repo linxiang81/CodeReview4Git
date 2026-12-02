@@ -1,13 +1,14 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
+import path from "node:path"
 import { encryptSecret } from "./crypto"
 import { ensureSiteProvider, providerNameFor } from "./ocr-config"
 
 process.env.CRED_MASTER_KEY = "11".repeat(32)
 
 const fakeHome = "/fake/home"
-const cfgPath = `${fakeHome}/.opencodereview/config.json`
+const cfgPath = path.join(fakeHome, ".opencodereview", "config.json")
 const tmpPath = `${cfgPath}.tmp`
 
 let written: { path: string; data: string } | null = null
@@ -107,6 +108,18 @@ describe("ensureSiteProvider", () => {
     expect(Object.keys(providers)).toEqual(["site-llm-7"])
     expect(providers["site-llm-7"].extra_body).toEqual({ stream: true })
     expect(providers["site-llm-7"].timeout_sec).toBe(600)
+  })
+
+  it.each([["日本語", "日本語"], ["", undefined]])("applies the site language %j", (language, expected) => {
+    ensureSiteProvider({
+      id: 1,
+      name: "x",
+      baseUrl: "https://example.com/v1",
+      apiKeyEnc: encryptSecret("sk"),
+      modelName: "m",
+    }, language)
+
+    expect(readWritten().language).toBe(expected)
   })
 
   it("writes atomically via tmp file + rename", () => {

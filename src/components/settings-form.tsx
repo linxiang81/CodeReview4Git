@@ -22,6 +22,7 @@ import {
 type Settings = {
   baseUrl: string
   reviewTimeoutMinutes: string
+  reviewLanguage: string | null
   weeklyCron: string
   weeklyReportPeriod: "current" | "previous"
   systemReportNotifyConfigIds: number[]
@@ -56,6 +57,9 @@ export function SettingsForm({
         body: JSON.stringify({
           baseUrl: s.baseUrl,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
+          reviewLanguage: initial.reviewLanguage === null && !s.reviewLanguage?.trim()
+            ? undefined
+            : s.reviewLanguage,
           weeklyCron: s.weeklyCron,
           weeklyReportPeriod: s.weeklyReportPeriod,
           systemReportNotifyConfigIds: s.systemReportNotifyConfigIds,
@@ -94,6 +98,20 @@ export function SettingsForm({
               value={s.reviewTimeoutMinutes}
               onChange={(e) => set("reviewTimeoutMinutes", e.target.value)}
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-review-language">Open Code Review 输出语言</Label>
+            <Input
+              id="s-review-language"
+              value={s.reviewLanguage ?? ""}
+              onChange={(e) => set("reviewLanguage", e.target.value)}
+              placeholder="例如：简体中文、English、日本語"
+              maxLength={64}
+              aria-describedby="s-review-language-help"
+            />
+            <p id="s-review-language-help" className="text-xs text-muted-foreground">
+              首次配置前沿用 OCR 的语言设置。清空已保存的语言可恢复 OCR 默认行为。
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="s-anon">允许匿名查看审核信息</Label>

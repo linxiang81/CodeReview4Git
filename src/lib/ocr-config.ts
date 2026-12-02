@@ -27,7 +27,7 @@ export type SiteLlmRow = {
  *   数分钟），放宽到 10 分钟避免误杀；同时防无进展请求吃满整场审核超时
  *   （app 层 kill 在 reviewTimeoutMinutes+5 分钟）。
  */
-export function ensureSiteProvider(llm: SiteLlmRow): void {
+export function ensureSiteProvider(llm: SiteLlmRow, language: string | null = null): void {
   const cfgPath = path.join(os.homedir(), ".opencodereview", "config.json")
   const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"))
   cfg.custom_providers = cfg.custom_providers ?? {}
@@ -39,6 +39,9 @@ export function ensureSiteProvider(llm: SiteLlmRow): void {
     extra_body: { stream: true },
     timeout_sec: 600,
   }
+  // OCR 优先使用 config.json 的 language，再回退到环境变量和默认值。
+  if (language === "") delete cfg.language
+  else if (language !== null) cfg.language = language
   // 原子写入：临时文件 + rename，避免与 OCR 进程读取竞争
   const tmp = cfgPath + ".tmp"
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2))

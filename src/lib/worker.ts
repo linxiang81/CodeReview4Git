@@ -13,7 +13,7 @@ import { resolveFirstPushRange } from "@/lib/git-first-push"
 import { isZeroSha } from "@/lib/webhook-adapters"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
-import { getReviewTimeoutMinutes } from "@/lib/settings"
+import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
 
@@ -325,13 +325,7 @@ async function runReview(
         return
       }
       try {
-        ensureSiteProvider({
-          id: llm.id,
-          name: llm.name,
-          baseUrl: llm.baseUrl,
-          apiKeyEnc: llm.apiKeyEnc,
-          modelName: llm.modelName,
-        })
+        ensureSiteProvider(llm, getReviewLanguage())
       } catch (e) {
         markFailed(recordId, `写入 OCR 全局配置失败: ${(e as Error).message}`)
         return
