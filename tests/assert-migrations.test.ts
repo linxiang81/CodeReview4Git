@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
+import { pathToFileURL } from "node:url"
 import { checkMigrationsDir } from "../scripts/assert-migrations.mjs"
 
 /**
@@ -36,9 +37,10 @@ function makeDir(name: string, journal: string | null, sqls: string[]): string {
   return dir
 }
 
-/** 直接调用脚本导出的校验函数 */
+/** 直接调用脚本导出的校验函数，返回错误信息（null = 通过） */
 function check(dir: string): string | null {
-  return checkMigrationsDir(dir)
+  const r = checkMigrationsDir(dir)
+  return r.ok ? null : r.error
 }
 
 /** 真正把脚本当命令行跑一次（验证退出码与输出） */
@@ -60,8 +62,9 @@ const ENTRIES_ONE = JSON.stringify({
 
 describe("构建期迁移断言脚本", () => {
   it("仓库自身的 drizzle/ 通过断言", () => {
-    const r = check(path.join(REPO_ROOT, "drizzle"))
-    expect(r).toBeNull()
+    const r = checkMigrationsDir(path.join(REPO_ROOT, "drizzle"))
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.count).toBeGreaterThan(0)
   })
 
   it("缺 journal → 失败并给出可读信息", () => {
@@ -93,9 +96,11 @@ describe("构建期迁移断言脚本", () => {
     expect(r).toMatch(/0000_a/)
   })
 
-  it("完整 → 通过", () => {
+  it("完整 → 通过并返回条目数", () => {
     const dir = makeDir("complete", ENTRIES_ONE, ["0000_a.sql"])
-    expect(check(dir)).toBeNull()
+    const r = checkMigrationsDir(dir)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.count).toBe(1)
   })
 
   it("journal 不是对象（null / 数字 / 字符串）→ 失败并给出可读信息", () => {
@@ -130,6 +135,19 @@ describe("构建期迁移断言脚本", () => {
     }
   })
 
+  it("tag 含路径分隔符或父目录引用 → 失败（防止探测路径越出迁移目录）", () => {
+    // tag 会被拼成 `${tag}.sql` 再 path.join(dir, ...) 去做 existsSync。
+    // tag 含 `../` 时探测路径会逃出迁移目录：实测 `../outside` 会命中目录外的
+    // 同名文件并被误判为「存在」，断言因此失效。
+    const cases = ["../outside", "..\\outside", "sub/0000_a", "sub\\0000_a"]
+    for (const [i, tag] of cases.entries()) {
+      const dir = makeDir(`traversal-${i}`, JSON.stringify({ version: "7", entries: [{ when: 1, tag }] }), [])
+      const r = check(dir)
+      expect(r, `tag=${tag} 应失败`).toBeTruthy()
+      expect(r).toMatch(/路径分隔符或父目录引用/)
+    }
+  })
+
   it("命令行执行：失败时退出码非 0 且输出可读信息", () => {
     const dir = makeDir("cli-fail", ENTRIES_ONE, [])
     const r = runCli(dir)
@@ -144,6 +162,35 @@ describe("构建期迁移断言脚本", () => {
     const r = runCli(dir)
     expect(r.exit).toBe(0)
     expect(r.out).toMatch(/迁移 SQL 完整: 1 条/)
+  }, 30_000)
+
+  it("被 import 时 argv[1] 无效不会让导入方崩溃", () => {
+    // 回归：CLI 判定原本在模块顶层裸调 fs.realpathSync(process.argv[1])，
+    // argv[1] 指向不存在的文件时会抛未捕获的 ENOENT，把整个导入方带崩
+    // （而不是走校验函数的正常报错路径）。
+    // 这里用子进程模拟：改写 argv[1] 后 import 脚本。
+    const probe = path.join(TMP, "import-probe.mjs")
+    fs.mkdirSync(TMP, { recursive: true })
+    // import() 需要 file:// URL（Windows 上裸路径会报 ERR_UNSUPPORTED_ESM_URL_SCHEME）
+    const scriptUrl = pathToFileURL(SCRIPT).href
+    fs.writeFileSync(
+      probe,
+      [
+        "const orig = process.argv[1]",
+        "process.argv[1] = 'L:/definitely/not/exists.mjs'",
+        "try {",
+        `  await import(${JSON.stringify(scriptUrl)})`,
+        "  console.log('IMPORT_OK')",
+        "} catch (e) {",
+        "  console.log('IMPORT_FAILED ' + (e.code ?? '') + ' ' + e.message.slice(0, 60))",
+        "} finally {",
+        "  process.argv[1] = orig",
+        "}",
+      ].join("\n"),
+    )
+    const out = execFileSync(process.execPath, [probe], { encoding: "utf-8" })
+    expect(out).toMatch(/IMPORT_OK/)
+    expect(out).not.toMatch(/IMPORT_FAILED/)
   }, 30_000)
 
   it("tag 含 shell 特殊字符时不会被展开或截断", () => {

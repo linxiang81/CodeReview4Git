@@ -91,10 +91,16 @@ docs/p0-findings.md   # 环境实测结论
   把 `exit 1` 换成 `false` 反而**不会**绕过（false 退出码非 0，RUN 仍失败）。
   脚本对畸形 journal 全部走可读报错（不抛原始 TypeError）：journal 不是对象
   （含 JSON.parse 返回 null）、entries 不是数组、entries 为空、entry 缺 tag /
-  是 null / tag 类型不对。
-  校验逻辑抽成导出的 `checkMigrationsDir(dir)`，测试直接调用，不必每个用例
-  起一个 node 进程（Windows 上单次约 1.5s，10 个用例就是 15s，会拖垮并行
-  测试的整体超时）。
+  是 null / tag 类型不对、**tag 含路径分隔符或父目录引用**（tag 会被拼成
+  `${tag}.sql` 再 path.join(dir, …) 探测，tag 含 `../` 会**逃出迁移目录**——
+  实测 `../outside` 会命中目录外的同名文件并被误判为「存在」，断言失效）。
+  校验逻辑抽成导出的 `checkMigrationsDir(dir)`（返回 `{ok, count}` 或
+  `{ok:false, error}`），测试直接调用，不必每个用例起一个 node 进程
+  （Windows 上单次约 1.5s，10 个用例就是 15s，会拖垮并行测试的整体超时）。
+  「是否直接运行」的判定必须 **try/catch**（`realpathSync(argv[1])` 在
+  argv[1] 不存在时抛 ENOENT，而判定在模块顶层执行 → 会把**导入方整个带崩**）；
+  且**两侧都要 realpath 归一化**（只归一化一侧时，通过符号链接调用会不命中
+  → 断言被静默跳过、脚本退出 0）。
 - **`__drizzle_migrations` 表结构要校验两列**：drizzle 建的是
   `(id, hash, created_at)`——`created_at` 存迁移的 when（身份），`hash` 存文件
   内容的 sha256。**两列都要查**：只查 hash 会让「有 hash 但缺 created_at」的表
