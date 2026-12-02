@@ -58,7 +58,10 @@ docs/p0-findings.md   # 环境实测结论
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
 - **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）
-- **drizzle 迁移与 cwd**：`migrationsFolder: "./drizzle"` 是 cwd 相对路径，standalone 产物里 tracing 只跟到 `drizzle/meta/*.json`，`.sql` 必须由 Dockerfile 整份 `COPY`
+- **drizzle 迁移与 cwd**：`migrationsFolder: "./drizzle"` 是 cwd 相对路径，standalone 产物里 tracing 只跟到 `drizzle/meta/*.json`，`.sql` 必须由 Dockerfile 整份 `COPY`。**现为双保险**：`next.config.ts` 的 `outputFileTracingIncludes` 也显式纳入 `./drizzle/**/*.sql` 与 `drizzle/meta/_journal.json`（两条独立通路，tracing 与 COPY 任一失效都不会让迁移目录消失）；Dockerfile 另有构建期断言，journal 里缺 `.sql` 直接构建失败
+- **迁移在启动时自动执行**：`src/instrumentation.ts` 的 `register()` → `runMigrations()`。Next 语义是 register 必须在 server ready 前完成，所以迁移失败 = 进程起不来，这是**期望行为**（带着半套 schema 跑才会出现"功能不正常"）。`src/db/migrate.ts` 在 migrate 之后另做两道校验：(1) journal 里存在但库里没应用的迁移 → 抛错；(2) `schema.ts` 期望的表/列在库里缺失 → 抛错
+- **drizzle migrator 会静默跳过 `when` 回退的迁移**：判重逻辑是 `Number(lastDbMigration.created_at) < migration.folderMillis`（`node_modules/drizzle-orm/sqlite-core/dialect.js` 的 `migrate()`），**不报错、不回滚**。触发条件在真实升级里不罕见：机器时钟回调、cherry-pick 合并两个分支的 journal、手工编辑 `meta/_journal.json`。命中后新代码访问新列直接 `no such column`，日志里一句错误都没有。`src/db/migrate.ts` 的校验就是专门堵这个洞的；`src/db/migrate.test.ts` 有对应回归用例
+- **改 `schema.ts` 必须跑 `npx drizzle-kit generate`**：否则迁移"成功"了但新列不存在，代码运行期才 500（漂移校验会拦下，但别依赖它兜底）。drizzle-kit 在"同批既有新增表又有删除表"时会弹交互式改名确认（无 TTY 直接失败），拆成两次 generate 即可
 - **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
 - **OCR 退出码不能当成功依据**：OCR v1.14.6 起，partial（部分文件因超时/供应商错误失败）也以**非 0** 退出（v1.12.10 只在"全部失败"时非 0），但报告已完整落盘。worker 按 `manifest.terminal_state` 判可用性（`isUsableOcrReport`），partial 记 success 并把失败详情写进 `errorMessage`；**不要改回 `result.code === 0`**，否则部分超时会丢掉已生成的评论（报告页要求 `status === "success"` 才渲染）
 - **`--timeout` 是每个子任务组的预算**，实际值 = 传入值 × effort 的 review rounds（medium=2），所以站点传 120 = 每组 240 分钟；app 层另有一道 `timeoutMin + 5` 分钟的硬杀（`taskkill /T /F`），硬杀后 OCR 的原子写不提交，报告会缺失并残留 `.ocr-out-*` 临时文件

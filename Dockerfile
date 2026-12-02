@@ -91,6 +91,11 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/drizzle ./drizzle
 COPY standalone-entry.js ./
 
+# 断言迁移目录完整：journal 里每条迁移都必须有对应 .sql。
+# 少一条，容器启动时 migrator 抛 "No file ./drizzle/000X_*.sql found"，进程直接退出。
+# 与其等到部署后才发现起不来，不如在构建期就失败。
+RUN node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/app/drizzle/meta/_journal.json','utf8'));const missing=j.entries.filter(e=>!fs.existsSync('/app/drizzle/'+e.tag+'.sql')).map(e=>e.tag);if(missing.length){console.error('缺失迁移 SQL: '+missing.join(', '));process.exit(1)}console.log('迁移 SQL 完整: '+j.entries.length+' 条')"
+
 # 断言本地机密与数据没进镜像：.dockerignore 只挡构建上下文，NFT 静态分析是另一条独立通路，
 # 两者任一失效都可能把 .env（CRED_MASTER_KEY）或 data/app.db 打进层里 —— 后者还会被命名卷
 # 首次挂载拿去初始化，等于把开发库带进生产。

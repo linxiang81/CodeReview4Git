@@ -1,0 +1,278 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import fs from "node:fs"
+import path from "node:path"
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+
+/**
+ * `src/db/migrate.ts` 的端到端行为。
+ *
+ * 这里必须跑真实模块（不是复刻逻辑），因为要验证的正是「启动时会不会炸、
+ * 报什么错」——这决定了升级失败时运维看到的是可执行的提示，还是运行期的
+ * `no such column` 500。
+ *
+ * 隔离手段（不改动仓库自身的 drizzle/ 目录）：
+ *   - 每个用例建独立工作目录，工作目录下的 `drizzle/` 就是要用的迁移集；
+ *     模块按 cwd 解析 `./drizzle`，因此 chdir 到工作目录即可切换迁移集
+ *   - `DATA_DIR` 指向独立数据目录，各用例互不干扰
+ *   - 清掉 `globalThis.__cr4g_sqlite` 与模块缓存，保证每次拿到新库
+ */
+
+const TMP = path.join(process.cwd(), ".test_assets", "migrate-e2e")
+const REPO_ROOT = process.cwd()
+const ORIGINAL_DATA_DIR = process.env.DATA_DIR
+
+type GlobalWithDb = typeof globalThis & { __cr4g_sqlite?: unknown }
+
+const REPO_DRIZZLE = path.join(REPO_ROOT, "drizzle")
+
+type JournalEntry = {
+  idx: number
+  tag: string
+  version: string
+  when: number
+  breakpoints: boolean
+}
+
+function readRepoJournal(): { version: string; dialect: string; entries: JournalEntry[] } {
+  return JSON.parse(
+    fs.readFileSync(path.join(REPO_DRIZZLE, "meta", "_journal.json"), "utf-8"),
+  )
+}
+
+/**
+ * 在 `workDir/drizzle` 造一个迁移集。
+ * @param entries 要包含的条目；不传则取仓库完整迁移集
+ */
+function makeMigrationSet(
+  workDir: string,
+  entries?: JournalEntry[],
+  sqls?: Record<string, string>,
+): string {
+  const dir = path.join(workDir, "drizzle")
+  fs.mkdirSync(path.join(dir, "meta"), { recursive: true })
+  const journal = readRepoJournal()
+  const chosen = entries ?? journal.entries
+  for (const e of chosen) {
+    const sql = sqls?.[e.tag] ?? fs.readFileSync(path.join(REPO_DRIZZLE, `${e.tag}.sql`), "utf-8")
+    fs.writeFileSync(path.join(dir, `${e.tag}.sql`), sql)
+  }
+  fs.writeFileSync(
+    path.join(dir, "meta", "_journal.json"),
+    JSON.stringify({ ...journal, entries: chosen }),
+  )
+  return dir
+}
+
+/** 用给定迁移目录建库（模拟「这个版本部署时库长这样」） */
+function seedDb(dbPath: string, migrationsFolder: string): Database.Database {
+  const sqlite = new Database(dbPath)
+  sqlite.pragma("journal_mode = WAL")
+  sqlite.pragma("foreign_keys = ON")
+  migrate(drizzle(sqlite), { migrationsFolder })
+  return sqlite
+}
+
+function tableNames(db: Database.Database): string[] {
+  return (
+    db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {
+      name: string
+    }[]
+  ).map((t) => t.name)
+}
+
+async function loadMigrateModule() {
+  vi.resetModules()
+  closeGlobalDb()
+  return import("./migrate")
+}
+
+/**
+ * 关掉 `@/db` 缓存的全局 sqlite 连接。
+ *
+ * Windows 上打开的文件不能删（EPERM），而测试要反复重建临时目录，
+ * 所以每个用例前后都得把连接放掉，否则 rmSync 直接失败。
+ */
+function closeGlobalDb() {
+  const g = globalThis as GlobalWithDb
+  const db = g.__cr4g_sqlite as { close?: () => void } | undefined
+  if (db?.close) {
+    try {
+      db.close()
+    } catch {
+      // 已关闭，忽略
+    }
+  }
+  delete g.__cr4g_sqlite
+}
+
+describe("runMigrations 端到端", () => {
+  let workDir: string
+  let dataDir: string
+
+  beforeEach(() => {
+    // 先回到仓库根，再删临时目录：Windows 下 cwd 在待删目录里会 EPERM
+    process.chdir(REPO_ROOT)
+    fs.rmSync(TMP, { recursive: true, force: true })
+    workDir = path.join(TMP, "work")
+    dataDir = path.join(TMP, "data")
+    fs.mkdirSync(workDir, { recursive: true })
+    fs.mkdirSync(dataDir, { recursive: true })
+    process.env.DATA_DIR = dataDir
+  })
+
+  afterEach(() => {
+    process.chdir(REPO_ROOT)
+    if (ORIGINAL_DATA_DIR === undefined) delete process.env.DATA_DIR
+    else process.env.DATA_DIR = ORIGINAL_DATA_DIR
+    closeGlobalDb()
+    vi.resetModules()
+    fs.rmSync(TMP, { recursive: true, force: true })
+  })
+
+  it("全新库：迁移全量应用，无异常", async () => {
+    makeMigrationSet(workDir)
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    expect(() => runMigrations()).not.toThrow()
+
+    const db = new Database(path.join(dataDir, "app.db"), { readonly: true })
+    const tables = tableNames(db)
+    // 全部 9 条迁移都应用了
+    const applied = (
+      db.prepare("SELECT count(*) c FROM __drizzle_migrations").get() as { c: number }
+    ).c
+    db.close()
+    expect(tables).toContain("notification_configs")
+    expect(tables).not.toContain("notify_channels")
+    expect(applied).toBe(readRepoJournal().entries.length)
+  })
+
+  it("旧库升级：迁移补齐新表，保留旧数据", async () => {
+    const journal = readRepoJournal()
+    const oldEntries = journal.entries.filter((e) => e.idx <= 5)
+
+    // 先用旧版本迁移集建库
+    const oldWork = path.join(TMP, "oldwork")
+    fs.mkdirSync(oldWork, { recursive: true })
+    const oldDir = makeMigrationSet(oldWork, oldEntries)
+    const dbPath = path.join(dataDir, "app.db")
+    const sqlite = seedDb(dbPath, oldDir)
+    sqlite
+      .prepare(
+        "INSERT INTO users (username,display_name,password_hash,role,status,must_change_password,created_at) VALUES ('bob','Bob','h','user','active',0,'2020-01-01')",
+      )
+      .run()
+    sqlite.close()
+    const beforeDb = new Database(dbPath, { readonly: true })
+    const beforeTables = tableNames(beforeDb)
+    beforeDb.close()
+    expect(beforeTables).not.toContain("notification_configs")
+    // 升级：工作目录放完整迁移集
+    makeMigrationSet(workDir)
+    process.chdir(workDir)
+    const { runMigrations } = await loadMigrateModule()
+    expect(() => runMigrations()).not.toThrow()
+
+    const db = new Database(dbPath, { readonly: true })
+    const tables = tableNames(db)
+    expect(tables).toContain("notification_configs")
+    expect(tables).not.toContain("notify_channels")
+    // 旧数据保留
+    const users = db.prepare("SELECT username FROM users").all() as { username: string }[]
+    expect(users.map((u) => u.username)).toContain("bob")
+    db.close()
+  })
+
+  it("迁移目录缺失：抛出可定位的错误", async () => {
+    // 工作目录下没有 drizzle/
+    process.chdir(workDir)
+    const { runMigrations } = await loadMigrateModule()
+    expect(() => runMigrations()).toThrow(/journal/i)
+  })
+
+  it("迁移文件缺失（journal 有但 .sql 没发布）：抛出错误", async () => {
+    const dir = path.join(workDir, "drizzle")
+    fs.mkdirSync(path.join(dir, "meta"), { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "meta", "_journal.json"),
+      JSON.stringify(readRepoJournal()),
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    expect(() => runMigrations()).toThrow(/No file .* found in .* folder/)
+  })
+
+  it("when 回退导致迁移被静默跳过：明确报错而不是带病运行", async () => {
+    // 先用 when=1000 的迁移建库
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const seedDir = makeMigrationSet(seedWork, [
+      { idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true },
+    ], { "0000_a": "CREATE TABLE t_base (id integer);" })
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 升级用的迁移集：新增一条 when=500（比已应用的 1000 小）→ drizzle 会静默跳过
+    makeMigrationSet(
+      workDir,
+      [
+        { idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true },
+        { idx: 1, version: "6", when: 500, tag: "0001_b", breakpoints: true },
+      ],
+      {
+        "0000_a": "CREATE TABLE t_base (id integer);",
+        "0001_b": "CREATE TABLE t_skipped (id integer);",
+      },
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "when 回退时应报错，实际未报错").not.toBeNull()
+    expect(err!.message).toMatch(/迁移未完整应用/)
+    expect(err!.message).toMatch(/0001_b/)
+
+    // 事实核对：drizzle 自己不会报错，也不会建表
+    const db = new Database(dbPath, { readonly: true })
+    const skippedTables = tableNames(db)
+    db.close()
+    expect(skippedTables).not.toContain("t_skipped")
+  })
+
+  it("schema.ts 期望的列在库里缺失：明确报错", async () => {
+    // 用只到 idx=1 的迁移建库 —— review_records 还没有 commits_json 等列
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const journal = readRepoJournal()
+    const seedDir = makeMigrationSet(
+      seedWork,
+      journal.entries.filter((e) => e.idx <= 1),
+    )
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 升级用的迁移集与已应用的完全相同（模拟「迁移文件没随代码发布」）
+    makeMigrationSet(workDir, journal.entries.filter((e) => e.idx <= 1))
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "schema 漂移时应报错，实际未报错").not.toBeNull()
+    expect(err!.message).toMatch(/数据库结构与 schema\.ts 不一致/)
+    expect(err!.message).toMatch(/commits_json/)
+  })
+})

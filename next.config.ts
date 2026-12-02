@@ -20,8 +20,19 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // shiki 默认走 oniguruma 引擎，其 wasm 用计算路径从 dist/onig.wasm 加载，
   // @vercel/nft 静态分析追不到；漏掉只在运行到报告页高亮时才炸，故显式纳入 tracing。
+  //
+  // drizzle 迁移 SQL 同理：`src/db/migrate.ts` 用 `migrationsFolder: "./drizzle"`，
+  // migrator 运行期 readdirSync + readFileSync 拼出的路径是动态的，NFT 只能静态跟到
+  // `drizzle/meta/*.json`，`.sql` 一个都跟不到。漏了就启动即报
+  // "No file ./drizzle/0000_*.sql found in ./drizzle folder"，容器直接起不来。
+  // Dockerfile 的 `COPY --from=builder /app/drizzle ./drizzle` 也做同样的事，
+  // 两条独立通路都留着：任一条失效都不会让迁移目录消失。
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/shiki/dist/onig.wasm"],
+    "/*": [
+      "./node_modules/shiki/dist/onig.wasm",
+      "./drizzle/**/*.sql",
+      "./drizzle/meta/_journal.json",
+    ],
   },
   async redirects() {
     return [{ source: "/weekly", destination: "/reports", permanent: false }];
