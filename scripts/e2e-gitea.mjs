@@ -269,7 +269,7 @@ fs.writeFileSync(path.join(workdir, "y.py"), "def y():\n    return 'y'\n")
 commit("feat: add y")
 const beforeFirstPush = (await fetchRecords(projectId)).map((r) => r.id)
 push("HEAD:feature-y")
-const firstPushRecords = await waitNewRecord(beforeFirstPush, 60000)
+const firstPushRecords = await waitNewRecord(beforeFirstPush, 60000, giteaHookId)
 const settledFirstPush = await waitSettled(firstPushRecords, TIMEOUT_PUSH)
 check("新分支首推审核完成", settledFirstPush.some((r) => r.branch === "feature-y" && r.status === "success"),
   settledFirstPush.map((r) => `${r.id}:${r.status}`).join(","))
