@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
 import fs from "node:fs"
 import path from "node:path"
+import crypto from "node:crypto"
 
 /**
  * 迁移加固的回归测试。
@@ -14,7 +15,14 @@ import path from "node:path"
  *   3. 迁移目录缺失 / cwd 不对 → 进程起不来（必须有可执行的报错信息）
  */
 
-const TMP_ROOT = path.join(process.cwd(), ".test_assets", "migrate-test")
+/**
+ * 仓库根目录（从文件自身位置定位，与 cwd 无关）。
+ *
+ * 本文件要读写仓库根下的 drizzle/ 目录（真实迁移集），而 vitest 的 cwd
+ * 取决于启动位置。
+ */
+const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..")
+const TMP_ROOT = path.join(REPO_ROOT, ".test_assets", "migrate-test")
 
 function makeFolder(name: string, entries: unknown[], sqls: Record<string, string>): string {
   const dir = path.join(TMP_ROOT, name)
@@ -30,22 +38,29 @@ function makeFolder(name: string, entries: unknown[], sqls: Record<string, strin
   return dir
 }
 
-function appliedWhens(db: Database.Database): number[] {
+function appliedHashes(db: Database.Database): Set<string> {
   const table = db
     .prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
     )
     .get()
-  if (!table) return []
-  return (
-    db
-      .prepare("SELECT created_at FROM __drizzle_migrations ORDER BY created_at")
-      .all() as { created_at: number }[]
-  ).map((r) => Number(r.created_at))
+  if (!table) return new Set()
+  const rows = db
+    .prepare("SELECT hash FROM __drizzle_migrations")
+    .all() as { hash: string }[]
+  return new Set(rows.map((r) => String(r.hash)))
+}
+
+/** 迁移文件的 sha256（与 drizzle migrator 同一算法） */
+function hashFile(folder: string, tag: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(path.join(folder, `${tag}.sql`)))
+    .digest("hex")
 }
 
 /**
- * 复刻 src/db/migrate.ts 的两处校验逻辑。
+ * 复刻 src/db/migrate.ts 的校验逻辑（按 hash 判定）。
  *
  * 这里刻意不复用被测模块本身——migrate.ts 依赖 `@/db` 的全局 sqlite 单例
  * （getSqlite 缓存到 globalThis），测试里换库不方便；而校验逻辑本身
@@ -53,13 +68,12 @@ function appliedWhens(db: Database.Database): number[] {
  */
 function findUnapplied(
   folder: string,
-  applied: number[],
+  applied: Set<string>,
 ): { tag: string; when: number }[] {
   const journal = JSON.parse(
     fs.readFileSync(path.join(folder, "meta", "_journal.json"), "utf-8"),
   ) as { entries: { tag: string; when: number }[] }
-  const set = new Set(applied.map(String))
-  return journal.entries.filter((e) => !set.has(String(e.when)))
+  return journal.entries.filter((e) => !applied.has(hashFile(folder, e.tag)))
 }
 
 describe("迁移静默跳过检测", () => {
@@ -103,8 +117,32 @@ describe("迁移静默跳过检测", () => {
     expect(tables.map((t) => t.name)).not.toContain("t1")
 
     // 但我们自己的校验能发现它
-    const missing = findUnapplied(folder, appliedWhens(db))
+    const missing = findUnapplied(folder, appliedHashes(db))
     expect(missing.map((m) => m.tag)).toEqual(["0001_b"])
+  })
+
+  it("能发现「已应用的迁移文件事后被改动」（按 when 判定发现不了）", () => {
+    const sqls = {
+      "0000_a": "CREATE TABLE t0 (id integer);",
+    }
+    const folder = makeFolder(
+      "edited",
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      sqls,
+    )
+    const db = new Database(":memory:")
+    const dr = drizzle(db)
+    migrate(dr, { migrationsFolder: folder })
+
+    // 事后编辑已应用的迁移文件（when 不变，内容变了）
+    makeFolder(
+      "edited",
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t0 (id integer, extra text);" },
+    )
+
+    const missing = findUnapplied(folder, appliedHashes(db))
+    expect(missing.map((m) => m.tag)).toEqual(["0000_a"])
   })
 
   it("正常升级时不应误报", () => {
@@ -124,7 +162,7 @@ describe("迁移静默跳过检测", () => {
     const dr = drizzle(db)
     migrate(dr, { migrationsFolder: folder })
 
-    expect(findUnapplied(folder, appliedWhens(db))).toEqual([])
+    expect(findUnapplied(folder, appliedHashes(db))).toEqual([])
     const cols = db.prepare("PRAGMA table_info(t0)").all() as { name: string }[]
     expect(cols.map((c) => c.name)).toContain("c1")
   })
@@ -172,7 +210,7 @@ describe("schema 漂移检测", () => {
 
 describe("仓库自带迁移的完整性", () => {
   it("drizzle/meta/_journal.json 里每条都有对应 .sql 文件", () => {
-    const dir = path.join(process.cwd(), "drizzle")
+    const dir = path.join(REPO_ROOT, "drizzle")
     const journal = JSON.parse(
       fs.readFileSync(path.join(dir, "meta", "_journal.json"), "utf-8"),
     ) as { entries: { tag: string; when: number }[] }
@@ -187,7 +225,7 @@ describe("仓库自带迁移的完整性", () => {
   })
 
   it("journal 的 when 严格递增（否则 migrator 会跳过新迁移）", () => {
-    const dir = path.join(process.cwd(), "drizzle")
+    const dir = path.join(REPO_ROOT, "drizzle")
     const journal = JSON.parse(
       fs.readFileSync(path.join(dir, "meta", "_journal.json"), "utf-8"),
     ) as { entries: { tag: string; when: number }[] }
@@ -206,7 +244,7 @@ describe("真实迁移可重放", () => {
     const db = new Database(":memory:")
     db.pragma("foreign_keys = ON")
     const dr = drizzle(db)
-    migrate(dr, { migrationsFolder: path.join(process.cwd(), "drizzle") })
+    migrate(dr, { migrationsFolder: path.join(REPO_ROOT, "drizzle") })
 
     const tables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {

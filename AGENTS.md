@@ -45,6 +45,7 @@ src/
 server.js             # 本机（npm run dev / npm start）用的自定义 Node server，Keep-Alive 调优
 standalone-entry.js   # 容器启动包装：包住 Next 生成的 standalone server.js，补回同样的 Keep-Alive 约定
 drizzle/              # 生成的 SQL 迁移
+tests/                # 跨模块 / 端到端测试（db/ 下是迁移相关；**不放 src/ 里**，见下）
 scripts/e2e-gitea.mjs # Gitea 全链路自测
 docs/p0-findings.md   # 环境实测结论
 ```
@@ -59,8 +60,14 @@ docs/p0-findings.md   # 环境实测结论
 - **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）
 - **drizzle 迁移与 cwd**：`migrationsFolder: "./drizzle"` 是 cwd 相对路径，standalone 产物里 tracing 只跟到 `drizzle/meta/*.json`，`.sql` 必须由 Dockerfile 整份 `COPY`。**现为双保险**：`next.config.ts` 的 `outputFileTracingIncludes` 也显式纳入 `./drizzle/**/*.sql` 与 `drizzle/meta/_journal.json`（两条独立通路，tracing 与 COPY 任一失效都不会让迁移目录消失）；Dockerfile 另有构建期断言，journal 里缺 `.sql` 直接构建失败
-- **迁移在启动时自动执行**：`src/instrumentation.ts` 的 `register()` → `runMigrations()`。Next 语义是 register 必须在 server ready 前完成，所以迁移失败 = 进程起不来，这是**期望行为**（带着半套 schema 跑才会出现"功能不正常"）。`src/db/migrate.ts` 在 migrate 之后另做两道校验：(1) journal 里存在但库里没应用的迁移 → 抛错；(2) `schema.ts` 期望的表/列在库里缺失 → 抛错
-- **drizzle migrator 会静默跳过 `when` 回退的迁移**：判重逻辑是 `Number(lastDbMigration.created_at) < migration.folderMillis`（`node_modules/drizzle-orm/sqlite-core/dialect.js` 的 `migrate()`），**不报错、不回滚**。触发条件在真实升级里不罕见：机器时钟回调、cherry-pick 合并两个分支的 journal、手工编辑 `meta/_journal.json`。命中后新代码访问新列直接 `no such column`，日志里一句错误都没有。`src/db/migrate.ts` 的校验就是专门堵这个洞的；`src/db/migrate.test.ts` 有对应回归用例
+- **迁移在启动时自动执行**：`src/instrumentation.ts` 的 `register()` → `runMigrations()`。Next 语义是 register 必须在 server ready 前完成，所以迁移失败 = 进程起不来，这是**期望行为**（带着半套 schema 跑才会出现"功能不正常"）。`src/db/migrate.ts` 在 migrate 之后另做两道校验：(1) journal 里存在但库里没生效的迁移 → 抛错；(2) `schema.ts` 期望的表/列在库里缺失 → 抛错
+- **迁移「已生效」判定用 hash 不是 when**：`__drizzle_migrations.hash` 存的是迁移文件内容的 sha256（drizzle migrator 写入），用它比对比用 `created_at` 严：`when` 判定看不见「已应用的迁移文件事后被改动」，hash 判定能看见。`src/db/migrate.ts` 的 `findUnappliedMigrations` 按 hash 判定
+- **drizzle migrator 会静默跳过 `when` 回退的迁移**：判重逻辑是 `Number(lastDbMigration.created_at) < migration.folderMillis`（`node_modules/drizzle-orm/sqlite-core/dialect.js` 的 `migrate()`，drizzle-orm@0.45.x；实测该字面量存在），**不报错、不回滚**。触发条件在真实升级里不罕见：机器时钟回调、cherry-pick 合并两个分支的 journal、手工编辑 `meta/_journal.json`。命中后新代码访问新列直接 `no such column`，日志里一句错误都没有。`src/db/migrate.ts` 的校验就是专门堵这个洞的；`tests/db/migrate.test.ts` 有对应回归用例
+- **测试文件不放 `src/` 下**：Next/Turbopack 生成 standalone 产物时，会把 **instrumentation 依赖链所在目录的整个内容**原样 COPY 进去（实测 `src/db/` 下的 `.ts`、甚至 `.txt` 都会进 `.next/standalone/src/db/`）。`src/instrumentation.ts` → `@/db/migrate` → `@/db` 这条链让 `src/db/` 整目录进产物。后果：① 测试代码进生产镜像；② vitest 默认 exclude 不含 `.next/`，`npm test` 会把产物里的测试副本也当测试跑一遍，在错误 cwd 下失败（报一堆与代码无关的失败）。故数据库相关测试放 `tests/db/`；`tests/build-hygiene.test.ts` 有守卫。`src/lib/` 不受影响（不在依赖链上）。Next 的 `outputFileTracingExcludes` 在 Windows 上无效（内部 `path.join` 拼绝对路径得到反斜杠，picomatch 的 `**` 跨不过去，实测所有 pattern 都 match=false）
+- **vitest 的 exclude 要含 `.next/`**：vitest 默认 exclude 只有 `**/node_modules/**` 与 `**/.git/**`，`.next/` 不在其中，见 `vitest.config.mts`
+- **journal 结构必须在 migrate 之前校验**：drizzle 自己的 `readMigrationFiles()` 读同一份 journal 且**不校验结构**，结构坏掉时它先抛 `journal.entries is not iterable`（与真实原因无关的错）。`src/db/migrate.ts` 因此先自己 `readJournal()` 校验（entries 是数组、每条有 when/tag），再交给 drizzle
+- **迁移目录探测只在 standalone 下向上找**：cwd 下的 `./drizzle` 优先；向上探测（最多 3 层）**只在** `process.env.__NEXT_PRIVATE_STANDALONE_CONFIG` 存在时启用——镜像布局是 `/app/drizzle` + `/app/.next/standalone/server.js`，从 standalone 目录启动需要往上找。无条件向上探测会在开发机上误命中仓库外的同名目录并执行错误的迁移集
+- **单实例前提**：多副本共享同一个 SQLite 文件并发启动是**不支持**的用法。drizzle 的 `migrate()` 把「跑 SQL + 记 __drizzle_migrations」包在一个事务里，并发时不会读到半提交状态（实测 6 进程并发无假阳性），但后到的实例会撞 SQLITE_BUSY（better-sqlite3 默认 busy_timeout=5000ms）。扩容到多副本共享数据卷前需重新评估
 - **改 `schema.ts` 必须跑 `npx drizzle-kit generate`**：否则迁移"成功"了但新列不存在，代码运行期才 500（漂移校验会拦下，但别依赖它兜底）。drizzle-kit 在"同批既有新增表又有删除表"时会弹交互式改名确认（无 TTY 直接失败），拆成两次 generate 即可
 - **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
 - **OCR 退出码不能当成功依据**：OCR v1.14.6 起，partial（部分文件因超时/供应商错误失败）也以**非 0** 退出（v1.12.10 只在"全部失败"时非 0），但报告已完整落盘。worker 按 `manifest.terminal_state` 判可用性（`isUsableOcrReport`），partial 记 success 并把失败详情写进 `errorMessage`；**不要改回 `result.code === 0`**，否则部分超时会丢掉已生成的评论（报告页要求 `status === "success"` 才渲染）

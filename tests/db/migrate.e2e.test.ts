@@ -19,8 +19,15 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator"
  *   - 清掉 `globalThis.__cr4g_sqlite` 与模块缓存，保证每次拿到新库
  */
 
-const TMP = path.join(process.cwd(), ".test_assets", "migrate-e2e")
-const REPO_ROOT = process.cwd()
+/**
+ * 仓库根目录。
+ *
+ * 不能直接用 process.cwd()：vitest 的 cwd 取决于启动位置，
+ * 而本文件要读写仓库根下的 drizzle/ 目录（真实迁移集）。
+ * 从文件自身位置往上找 tsconfig.json 来定位，与 cwd 无关。
+ */
+const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..")
+const TMP = path.join(REPO_ROOT, ".test_assets", "migrate-e2e")
 const ORIGINAL_DATA_DIR = process.env.DATA_DIR
 
 type GlobalWithDb = typeof globalThis & { __cr4g_sqlite?: unknown }
@@ -85,7 +92,7 @@ function tableNames(db: Database.Database): string[] {
 async function loadMigrateModule() {
   vi.resetModules()
   closeGlobalDb()
-  return import("./migrate")
+  return import("@/db/migrate")
 }
 
 /**
@@ -274,5 +281,110 @@ describe("runMigrations 端到端", () => {
     expect(err, "schema 漂移时应报错，实际未报错").not.toBeNull()
     expect(err!.message).toMatch(/数据库结构与 schema\.ts 不一致/)
     expect(err!.message).toMatch(/commits_json/)
+  })
+
+  it("已应用的迁移文件事后被改动：按 hash 检出并报错", async () => {
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const seedDir = makeMigrationSet(seedWork, [
+      { idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true },
+    ], { "0000_a": "CREATE TABLE t_base (id integer);" })
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 升级用的迁移集：内容被改过（when 不变，hash 变了）
+    makeMigrationSet(
+      workDir,
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t_base (id integer, extra text);" },
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "迁移文件被改动时应报错").not.toBeNull()
+    expect(err!.message).toMatch(/迁移未完整应用/)
+    expect(err!.message).toMatch(/0000_a/)
+  })
+
+  it("journal 结构异常（entries 不是数组）：抛可读错误而非 TypeError", async () => {
+    const dir = path.join(workDir, "drizzle")
+    fs.mkdirSync(path.join(dir, "meta"), { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "meta", "_journal.json"),
+      JSON.stringify({ version: "7", dialect: "sqlite" }),
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "journal 结构异常时应报错").not.toBeNull()
+    expect(err!.message).toMatch(/journal 结构异常/)
+    expect(err!.message).not.toMatch(/Cannot read propert/)
+  })
+
+  it("journal 解析失败：记 warn 而不是静默吞掉", async () => {
+    const dir = path.join(workDir, "drizzle")
+    fs.mkdirSync(path.join(dir, "meta"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "meta", "_journal.json"), "{ 不是合法 JSON")
+    process.chdir(workDir)
+
+    const warns: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(" "))
+    }
+    try {
+      const { runMigrations } = await loadMigrateModule()
+      // journal 坏掉时 migrator 自己会抛（它也要读 journal）
+      expect(() => runMigrations()).toThrow()
+      expect(
+        warns.some((w) => w.includes("无法解析")),
+        `应记录 warn，实际：${JSON.stringify(warns)}`,
+      ).toBe(true)
+    } finally {
+      console.warn = origWarn
+    }
+  })
+
+  it("迁移目录不在 cwd 下但 cwd 是 standalone：能找到父级目录", async () => {
+    // 模拟 standalone 布局：cwd = <root>/.next/standalone，迁移目录在 <root>/drizzle
+    const root = path.join(TMP, "standalone-root")
+    const standaloneDir = path.join(root, ".next", "standalone")
+    fs.mkdirSync(standaloneDir, { recursive: true })
+    makeMigrationSet(root)
+    process.chdir(standaloneDir)
+    process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = "{}"
+
+    try {
+      const { runMigrations } = await loadMigrateModule()
+      expect(() => runMigrations()).not.toThrow()
+    } finally {
+      delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG
+    }
+  })
+
+  it("非 standalone 时不做父级探测（避免误命中仓库外的同名目录）", async () => {
+    // cwd 的父目录下放一个无关的 drizzle/，非 standalone 时不应被采用
+    const parent = path.join(TMP, "parent")
+    const child = path.join(parent, "child")
+    fs.mkdirSync(child, { recursive: true })
+    makeMigrationSet(parent)
+    delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG
+    process.chdir(child)
+
+    const { runMigrations } = await loadMigrateModule()
+    // cwd 下没有 drizzle/，父级的也不该被采用 → migrator 报目录缺失
+    expect(() => runMigrations()).toThrow(/journal/i)
   })
 })
