@@ -46,7 +46,7 @@ server.js             # 本机（npm run dev / npm start）用的自定义 Node 
 standalone-entry.js   # 容器启动包装：包住 Next 生成的 standalone server.js，补回同样的 Keep-Alive 约定
 drizzle/              # 生成的 SQL 迁移
 tests/                # 跨模块 / 端到端测试（db/ 下是迁移相关；**不放 src/ 里**，见下）
-scripts/e2e-gitea.mjs # Gitea 全链路自测
+scripts/              # e2e-gitea.mjs（自测）+ assert-migrations.mjs（构建期迁移断言）
 docs/p0-findings.md   # 环境实测结论
 ```
 
@@ -64,18 +64,31 @@ docs/p0-findings.md   # 环境实测结论
 - **迁移「已生效」判定：身份用 when，内容用 hash**：`__drizzle_migrations` 里 `created_at` 存的是 journal 的 `when`（= drizzle 的 `folderMillis`，迁移的身份），`hash` 存的是迁移文件内容的 sha256。`src/db/migrate.ts` 的 `classifyMigrations` 先按 `when` 认定身份，再按 `hash` 校验内容有没有被改动过。**只看 hash 会漏**——journal 里两条不同 tag 的 .sql 内容完全相同（sha256 相同）时，先应用的那条会让后一条被误判为已应用（实测：已应用 when=3000 的 0000_a，再引入内容相同、when=500 的 0001_b，drizzle 静默跳过 0001_b，按 hash 判定会认为它已应用 → 假阴性）；**只看 when 会漏**「已应用的迁移文件事后被改动」
 - **迁移目录探测的 standalone 判据不依赖 Next 私有变量**：`__NEXT_PRIVATE_STANDALONE_CONFIG` 是私有 API（下划线前缀 = 无稳定性承诺），Next 大版本升级后可能改名或移除，届时向上探测会静默失效。故保留第二判据：standalone 的 server.js 会 `process.chdir(__dirname)`，cwd 末段是 `standalone`、上级是 `.next`，用形状判断即可，不依赖任何私有变量
 - **`__drizzle_migrations` 表结构要先校验**：极旧版本 / 手工建表的场景下可能没有 `hash` 列，drizzle 自己的 migrator 会先 SELECT hash → 抛 `no such column: hash`（与真实根因无关的错）。故 `assertMigrationsTableSchema()` 在 `migrate()` **之前**查列并给出可读提示
-- **迁移未生效分两种，严重程度不同**：
-  - **missing**（when 回退，迁移被 drizzle 静默跳过）→ **硬拦截**，启动失败。
-    drizzle 判重只看 `when`，`when` 没变就不会重跑 → 库结构永远缺这部分，
-    新代码访问新列直接 `no such column`。修复：改 `when`（SQL 已生效时）
-    或手工执行 SQL + 补记记录。
-  - **drifted**（已应用的迁移文件事后被改动，hash 对不上）→ **只告警，不阻断**。
-    drizzle 按 `when` 判重、`when` 未变就不会重跑 → 库结构仍由当初执行的 SQL
-    决定，**不影响运行时功能**。实测：文件被改后 drizzle 不报错也不重跑。
-    阻断它会造成不必要的运维中断（给已应用的迁移加一行注释就会 hash 变）。
-    真正影响运行时的「库结构与 schema.ts 不一致」（缺列 → 运行期 500）由漂移检查硬拦。
-    ⚠️ 无论哪种根因都**不要改 journal 里的 when**（对 drifted 尤其致命：改大会让
-    drizzle 重跑已生效的 SQL，撞 "table already exists"，库停在中间状态）。
+- **迁移未生效分三种，按严重程度分级处理**（顺序即 `src/db/migrate.ts` 里的处理顺序）：
+  1. **missing**（when 回退，迁移被 drizzle 静默跳过）→ **硬拦截**，最先报。
+     drizzle 判重只看 `when`，`when` 没变就不会重跑 → 库结构永远缺这部分，
+     新代码访问新列直接 `no such column`。修复：改 `when`（SQL 已生效时）
+     或手工执行 SQL + 补记记录。**先报它**，因为报错最具体；先报 drift 的话
+     运维只看到「缺表 users」这种表象，得自己反推是哪条迁移没跑。
+  2. **drift**（库结构与 schema.ts 不一致，缺列）→ **硬拦截**，运行时会 500。
+     放在 drifted 告警**之前**：若先打「不影响运行」的告警再撞硬失败，
+     运维容易按告警文案误判为「告警无所谓」，忽略真正的失败原因。
+  3. **drifted**（已应用的迁移文件事后被改动，hash 对不上）→ **只告警，不阻断**。
+     drizzle 按 `when` 判重、`when` 未变就不会重跑 → 库结构仍由当初执行的 SQL
+     决定，**不影响运行时功能**。实测：文件被改后 drizzle 不报错也不重跑。
+     阻断它会造成不必要的运维中断（给已应用的迁移加一行注释就会 hash 变）。
+     告警里的 UPDATE 必须用 `WHERE created_at IN (...)`（多条时）——用
+     `= 123 或 456` 不是合法 SQL，运维照抄会报语法错误。
+  ⚠️ 无论哪种根因都**不要改 journal 里的 when**（对 drifted 尤其致命：改大会让
+  drizzle 重跑已生效的 SQL，撞 "table already exists"，库停在中间状态）。
+- **构建期迁移断言在 `scripts/assert-migrations.mjs`**（不内联 `node -e`）：
+  内联脚本经 `/bin/sh -c` 执行，双引号包裹时 tag 里的 `"` / 反引号 / `$(...)`
+  会被 shell 展开或截断；独立文件没这层转义，还能被本地与 CI 复用
+  （`tests/assert-migrations.test.ts` 有 8 个用例）。脚本内部自己
+  `process.exit(1)`，不依赖 shell 的 `&&` / `||` 语义——真正能绕过
+  `test -f X || { ...; exit 1; } && Y` 的路径是**删掉块里的 exit 1**
+  （块内最后命令返回 0 → `&& Y` 继续执行 → 整条 RUN 返回 0）；
+  把 `exit 1` 换成 `false` 反而**不会**绕过（false 退出码非 0，RUN 仍失败）。
 - **`__drizzle_migrations` 表结构要校验两列**：drizzle 建的是
   `(id, hash, created_at)`——`created_at` 存迁移的 when（身份），`hash` 存文件
   内容的 sha256。**两列都要查**：只查 hash 会让「有 hash 但缺 created_at」的表

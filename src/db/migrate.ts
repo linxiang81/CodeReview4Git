@@ -379,35 +379,16 @@ export function runMigrations(): void {
   const drifted = (journal?.entries ?? []).filter((e) => states.get(e.tag) === "drifted")
 
   /**
-   * drifted（已应用的迁移文件事后被改动）**只告警，不阻断启动**。
+   * 三类问题的处理顺序：**missing（根因）→ drift（运行时会坏）→ drifted（告警）**。
    *
-   * 理由：drizzle 的判重只看 `when`，`when` 没变就不会重跑这条迁移，
-   * 库里的结构仍由当初执行的那份 SQL 决定——**文件内容变了不影响运行时功能**。
-   * 实测：文件被改后 drizzle 不报错也不重跑，只有我们自己的检查会看到 hash 不符。
-   *
-   * 阻断它会造成不必要的运维中断：给已应用的迁移加一行注释、调整一下缩进，
-   * 都会让 hash 变化，但这是完全无害的改动。而真正会影响运行时的
-   * 「库结构与 schema.ts 不一致」（缺列 → 运行期 500）由下面的漂移检查硬拦。
-   *
-   * 告警里给出快速核验与对齐手段，让运维自行决定要不要处理。
+   * - missing 是**根因**：迁移压根没跑，库结构缺了这部分。此时先报 missing，
+   *   因为它的报错最具体（指出哪条迁移、怎么修）；若先报 drift，运维看到的是
+   *   「缺表 users」这种表象，得自己反推是哪条迁移没跑。
+   * - drift 是**运行时会坏**的硬失败（缺列 → 运行期 500）。放在 drifted 告警
+   *   **之前**：若先打「不影响运行」的告警、再撞上硬失败，运维很容易按告警
+   *   文案误判为「告警无所谓」，从而忽略真正导致启动失败的是结构漂移。
+   * - drifted 只是告警，不阻断（见下）。
    */
-  if (drifted.length > 0) {
-    console.warn(
-      [
-        `[migrate] 警告：${drifted.length} 条已应用的迁移文件与库里的记录不一致（内容哈希对不上）：` +
-          drifted.map((e) => `${e.tag} (when=${e.when})`).join(", "),
-        `  这不影响运行：drizzle 按 when 判重，when 未变就不会重跑，库结构仍由当初执行的 SQL 决定。`,
-        `  常见原因是事后给已应用的迁移加了注释或调整了格式。`,
-        `  若确认库的现状与当前文件一致（PRAGMA table_info 核对），可手工对齐哈希消除告警：`,
-        `    UPDATE __drizzle_migrations SET hash = '<当前 .sql 的 sha256>' WHERE created_at = ${drifted
-          .map((e) => e.when)
-          .join(" 或 ")};`,
-        `  ⚠️ 不要改 journal 里的 when：改大会让 drizzle 认为该迁移未应用并重新执行，`,
-        `     而它的 SQL 早已生效，重跑会撞 "table already exists"。`,
-      ].join("\n"),
-    )
-  }
-
   if (missing.length > 0) {
     const lines: string[] = []
     lines.push(`数据库迁移未完整应用：${missing.map((e) => e.tag).join(", ")}。`)
@@ -442,6 +423,40 @@ export function runMigrations(): void {
         drift.map((d) => `  - ${d}`).join("\n") +
         `\n多半是改了 src/db/schema.ts 却忘了执行 npx drizzle-kit generate，` +
         `或忘记把 drizzle/ 目录随代码提交。`,
+    )
+  }
+
+  /**
+   * drifted（已应用的迁移文件事后被改动）**只告警，不阻断启动**。
+   *
+   * 理由：drizzle 的判重只看 `when`，`when` 没变就不会重跑这条迁移，
+   * 库里的结构仍由当初执行的那份 SQL 决定——**文件内容变了不影响运行时功能**。
+   * 实测：文件被改后 drizzle 不报错也不重跑，只有我们自己的检查会看到 hash 不符。
+   *
+   * 阻断它会造成不必要的运维中断：给已应用的迁移加一行注释、调整一下缩进，
+   * 都会让 hash 变化，但这是完全无害的改动。而真正会影响运行时的
+   * 「库结构与 schema.ts 不一致」（缺列 → 运行期 500）由上面的漂移检查硬拦。
+   *
+   * 告警里给出快速核验与对齐手段，让运维自行决定要不要处理。
+   *
+   * ⚠️ 注意措辞：漂移检查（findSchemaDrift）只查「列是否存在」，不查列类型 /
+   * 默认值 / 索引 / 外键。所以「文件改了约束或列类型」这类改动既不会被漂移
+   * 检查拦下、也不影响运行时——它是**静默通过**的，不会走到这条告警。
+   */
+  if (drifted.length > 0) {
+    console.warn(
+      [
+        `[migrate] 警告：${drifted.length} 条已应用的迁移文件与库里的记录不一致（内容哈希对不上）：` +
+          drifted.map((e) => `${e.tag} (when=${e.when})`).join(", "),
+        `  这不影响运行：drizzle 按 when 判重，when 未变就不会重跑，库结构仍由当初执行的 SQL 决定。`,
+        `  常见原因是事后给已应用的迁移加了注释或调整了格式。`,
+        `  若确认库的现状与当前文件一致（PRAGMA table_info 核对），可手工对齐哈希消除告警：`,
+        `    UPDATE __drizzle_migrations SET hash = '<当前 .sql 的 sha256>' WHERE created_at IN (${drifted
+          .map((e) => e.when)
+          .join(", ")});`,
+        `  ⚠️ 不要改 journal 里的 when：改大会让 drizzle 认为该迁移未应用并重新执行，`,
+        `     而它的 SQL 早已生效，重跑会撞 "table already exists"。`,
+      ].join("\n"),
     )
   }
 }

@@ -41,6 +41,8 @@ COPY next.config.ts tsconfig.json postcss.config.mjs ./
 COPY src ./src
 COPY public ./public
 COPY drizzle ./drizzle
+# 构建期断言脚本（runner 阶段会 COPY 过去执行一次后删除）
+COPY scripts/assert-migrations.mjs ./scripts/assert-migrations.mjs
 # .next/cache 是 turbopack/webpack 的构建缓存（~87MB），只对下一次 build 有用，运行期一行都
 # 读不到。必须在 builder 阶段删：留到 runner 里 rm 只会加一层 whiteout，层体积一分不减。
 RUN npm run build && rm -rf .next/cache
@@ -95,22 +97,14 @@ COPY standalone-entry.js ./
 # 少一条，容器启动时 migrator 抛 "No file ./drizzle/000X_*.sql found"，进程直接退出。
 # 与其等到部署后才发现起不来，不如在构建期就失败。
 #
-# 用单段 node 脚本而不是 `test -f ... && node -e ...`：
-#   ① 裸 test 在文件不存在时只以退出码 1 失败、**不输出任何信息**；
-#   ② `test -f X || { ...; exit 1; } && Y` 依赖 POSIX shell 的左结合与
-#      exit 语义——维护者若把 exit 1 换成 false，`&& Y` 会短路返回 0，
-#      断言被静默绕过。脚本内部自己 process.exit(1)，不依赖 shell 语义。
-RUN node -e "\
-const fs=require('fs');\
-const journalPath='/app/drizzle/meta/_journal.json';\
-if(!fs.existsSync(journalPath)){console.error('错误：缺少 '+journalPath+'（迁移目录没 COPY 进来？）');process.exit(1)}\
-let j;\
-try{j=JSON.parse(fs.readFileSync(journalPath,'utf8'))}catch(e){console.error('错误：'+journalPath+' 不是合法 JSON：'+e.message);process.exit(1)}\
-if(!Array.isArray(j.entries)){console.error('错误：迁移 journal 缺少 entries 数组');process.exit(1)}\
-if(j.entries.length===0){console.error('错误：迁移 journal 的 entries 为空，一条迁移都没有');process.exit(1)}\
-const missing=j.entries.filter(e=>!fs.existsSync('/app/drizzle/'+e.tag+'.sql')).map(e=>e.tag);\
-if(missing.length){console.error('错误：缺失迁移 SQL: '+missing.join(', '));process.exit(1)}\
-console.log('迁移 SQL 完整: '+j.entries.length+' 条');"
+# 校验逻辑放在 scripts/assert-migrations.mjs（不内联 node -e）：
+# 内联脚本经 /bin/sh -c 执行，双引号包裹时 tag 里的 `"` / 反引号 / $(...)
+# 会被 shell 展开或截断；独立文件没有这层转义，还能被本地与 CI 复用。
+# 脚本内部自己 process.exit(1)，不依赖 shell 的 && / || 语义。
+#
+# 用 --from=builder 引入，避免把断言脚本留在最终镜像里（它只在构建期有用）。
+COPY --from=builder /app/scripts/assert-migrations.mjs /tmp/assert-migrations.mjs
+RUN node /tmp/assert-migrations.mjs /app/drizzle && rm -f /tmp/assert-migrations.mjs
 
 # 断言本地机密与数据没进镜像：.dockerignore 只挡构建上下文，NFT 静态分析是另一条独立通路，
 # 两者任一失效都可能把 .env（CRED_MASTER_KEY）或 data/app.db 打进层里 —— 后者还会被命名卷

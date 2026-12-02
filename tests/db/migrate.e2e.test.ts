@@ -369,7 +369,8 @@ describe("runMigrations 端到端", () => {
     }
     try {
       const { runMigrations } = await loadMigrateModule()
-      // drifted 不影响运行时（drizzle 按 when 判重，不会重跑）→ 不该阻断启动
+      // drifted 不影响运行时（drizzle 按 when 判重，不会重跑）→ 不该阻断启动。
+      // 这是有意的 fail-open：给已应用的迁移加一行注释不该让服务起不来。
       expect(() => runMigrations()).not.toThrow()
       const warned = warns.find((w) => w.includes(edited.tag))
       expect(warned, `应记录 drifted 告警，实际：${JSON.stringify(warns)}`).toBeTruthy()
@@ -377,6 +378,54 @@ describe("runMigrations 端到端", () => {
       expect(warned).toMatch(/不要改 journal 里的 when/)
       expect(warned).toMatch(/PRAGMA table_info/)
       expect(warned).toMatch(/UPDATE __drizzle_migrations SET hash/)
+      // 告警里的 UPDATE 必须是合法 SQL：多条时用 IN (...)，不能用「或」
+      expect(warned).toMatch(/WHERE created_at IN \(/)
+      expect(warned).not.toMatch(/created_at = \d+ 或/)
+    } finally {
+      console.warn = origWarn
+    }
+  })
+
+  it("多条 drifted 时告警里的 UPDATE 是合法 SQL", async () => {
+    // 回归：告警里原来拼的是 `WHERE created_at = 123 或 456`——不是合法 SQL，
+    // 运维照着执行会直接报语法错误。必须是 IN (...)。
+    const journal = readRepoJournal()
+    const seedDir = makeMigrationSet(path.join(TMP, "seedwork"), journal.entries)
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 改动两条已应用的迁移文件
+    const edited = journal.entries.slice(0, 2)
+    const sqlOverrides: Record<string, string> = {}
+    for (const e of edited) {
+      const orig = fs.readFileSync(path.join(REPO_DRIZZLE, `${e.tag}.sql`), "utf-8")
+      sqlOverrides[e.tag] = orig.replace(/;(\s*)$/, "; -- 注释\n")
+    }
+    makeMigrationSet(workDir, journal.entries, sqlOverrides)
+    process.chdir(workDir)
+
+    const warns: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(" "))
+    }
+    try {
+      const { runMigrations } = await loadMigrateModule()
+      expect(() => runMigrations()).not.toThrow()
+      const warned = warns.find((w) => w.includes("条已应用的迁移文件"))
+      expect(warned).toBeTruthy()
+      const sqlLine = warned!.split("\n").find((l) => l.includes("UPDATE __drizzle_migrations"))
+      expect(sqlLine, "告警里应有 UPDATE 语句").toBeTruthy()
+      expect(sqlLine).toMatch(/WHERE created_at IN \(\d+, \d+\)/)
+      expect(sqlLine).not.toMatch(/或/)
+      // 抽出来的 SQL 片段应当能被 SQLite 解析
+      const sqlite = new Database(":memory:")
+      sqlite.exec(
+        "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)",
+      )
+      const stmt = sqlLine!.trim().replace(/^UPDATE/, "UPDATE").replace(/'[^']*'/, "'x'")
+      expect(() => sqlite.prepare(stmt).run()).not.toThrow()
+      sqlite.close()
     } finally {
       console.warn = origWarn
     }
