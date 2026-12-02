@@ -312,27 +312,21 @@ describe("runMigrations 端到端", () => {
       err = e as Error
     }
     expect(err, "缺 hash 列时应报错").not.toBeNull()
-    expect(err!.message).toMatch(/缺少 hash 列/)
+    expect(err!.message).toMatch(/缺少必需的列/)
+    expect(err!.message).toMatch(/hash/)
     expect(err!.message).not.toMatch(/no such column/)
   })
 
-  it("迁移文件被改动：错误信息区分根因，且不给出「改 when」的错误建议", async () => {
-    const seedWork = path.join(TMP, "seedwork")
-    fs.mkdirSync(seedWork, { recursive: true })
-    const seedDir = makeMigrationSet(
-      seedWork,
-      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
-      { "0000_a": "CREATE TABLE t_base (id integer);" },
-    )
+  it("__drizzle_migrations 缺 created_at 列：同样拦下（不只查 hash）", async () => {
+    // 回归：只校验 hash 列时，「有 hash 但缺 created_at」的表会漏过去，
+    // 下一步 SELECT created_at 就抛 "no such column: created_at"——正是
+    // 本次重构想消除的「与真实根因无关的难读错误」。
     const dbPath = path.join(dataDir, "app.db")
-    seedDb(dbPath, seedDir).close()
+    const sqlite = new Database(dbPath)
+    sqlite.exec("CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text)")
+    sqlite.close()
 
-    // 事后编辑已应用的迁移文件（when 不变，hash 变了）
-    makeMigrationSet(
-      workDir,
-      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
-      { "0000_a": "CREATE TABLE t_base (id integer, extra text);" },
-    )
+    makeMigrationSet(workDir)
     process.chdir(workDir)
 
     const { runMigrations } = await loadMigrateModule()
@@ -342,14 +336,50 @@ describe("runMigrations 端到端", () => {
     } catch (e) {
       err = e as Error
     }
-    expect(err).not.toBeNull()
-    expect(err!.message).toMatch(/根因 B/)
-    // 根因 B 绝不能建议改 when（那会让 drizzle 重跑已生效的 SQL）
-    const bSection = err!.message.slice(err!.message.indexOf("根因 B"))
-    expect(bSection).toMatch(/不要.*改 when/)
-    expect(bSection).not.toMatch(/把 drizzle\/meta\/_journal\.json 中该条目的 when 改成/)
-    // 只有一个根因时不应出现另一个根因的段落
-    expect(err!.message).not.toMatch(/根因 A/)
+    expect(err, "缺 created_at 列时应报错").not.toBeNull()
+    expect(err!.message).toMatch(/缺少必需的列/)
+    expect(err!.message).toMatch(/created_at/)
+    expect(err!.message).not.toMatch(/no such column/)
+  })
+
+  it("迁移文件被改动：只告警不阻断启动（不影响运行时功能）", async () => {
+    // 用仓库真实迁移建库，这样漂移检查不会因「表不全」而先报错
+    const journal = readRepoJournal()
+    const seedDir = makeMigrationSet(path.join(TMP, "seedwork"), journal.entries)
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 事后编辑一条已应用的迁移文件（when 不变，hash 变了）
+    const edited = journal.entries[0]
+    const originalSql = fs.readFileSync(
+      path.join(REPO_DRIZZLE, `${edited.tag}.sql`),
+      "utf-8",
+    )
+    makeMigrationSet(
+      workDir,
+      journal.entries,
+      { [edited.tag]: originalSql.replace(/;(\s*)$/, "; -- 后加的注释\n") },
+    )
+    process.chdir(workDir)
+
+    const warns: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(" "))
+    }
+    try {
+      const { runMigrations } = await loadMigrateModule()
+      // drifted 不影响运行时（drizzle 按 when 判重，不会重跑）→ 不该阻断启动
+      expect(() => runMigrations()).not.toThrow()
+      const warned = warns.find((w) => w.includes(edited.tag))
+      expect(warned, `应记录 drifted 告警，实际：${JSON.stringify(warns)}`).toBeTruthy()
+      // 告警必须说明「不要改 when」并给出核验手段
+      expect(warned).toMatch(/不要改 journal 里的 when/)
+      expect(warned).toMatch(/PRAGMA table_info/)
+      expect(warned).toMatch(/UPDATE __drizzle_migrations SET hash/)
+    } finally {
+      console.warn = origWarn
+    }
   })
 
   it("when 回退：错误信息给出「改 when」的建议（根因 A）", async () => {
@@ -386,6 +416,7 @@ describe("runMigrations 端到端", () => {
     expect(err).not.toBeNull()
     expect(err!.message).toMatch(/根因 A/)
     expect(err!.message).toMatch(/把 drizzle\/meta\/_journal\.json 中该条目的 when 改成/)
+    // drifted 现在只告警，不进错误信息
     expect(err!.message).not.toMatch(/根因 B/)
   })
 
@@ -417,33 +448,34 @@ describe("runMigrations 端到端", () => {
     expect(err!.message).toMatch(/commits_json/)
   })
 
-  it("已应用的迁移文件事后被改动：按 hash 检出并报错", async () => {
-    const seedWork = path.join(TMP, "seedwork")
-    fs.mkdirSync(seedWork, { recursive: true })
-    const seedDir = makeMigrationSet(seedWork, [
-      { idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true },
-    ], { "0000_a": "CREATE TABLE t_base (id integer);" })
-    const dbPath = path.join(dataDir, "app.db")
-    seedDb(dbPath, seedDir).close()
-
-    // 升级用的迁移集：内容被改过（when 不变，hash 变了）
+  it("真实 drizzle 写入的 created_at 能被按 when 命中（身份认定的等价性）", async () => {
+    // 回归：身份认定靠 String(when) === String(created_at) 的字符串相等。
+    // 这个等价关系目前没有测试覆盖——若 drizzle 将来在写入时引入浮点/精度
+    // 处理差异，所有条目都会查不到而被误判为 missing，导致应用无法启动
+    // 且错误信息指向错误根因。这里用真实 migrate() 写入的值验证它确实相等。
+    const work = path.join(TMP, "identity")
+    fs.mkdirSync(work, { recursive: true })
+    const WHEN = 1789578108756
     makeMigrationSet(
-      workDir,
-      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
-      { "0000_a": "CREATE TABLE t_base (id integer, extra text);" },
+      work,
+      [{ idx: 0, version: "6", when: WHEN, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t_identity (id integer);" },
     )
-    process.chdir(workDir)
+    const dbPath = path.join(TMP, "identity.db")
+    for (const f of [dbPath, dbPath + "-wal", dbPath + "-shm"])
+      if (fs.existsSync(f)) fs.unlinkSync(f)
+    const sqlite = seedDb(dbPath, path.join(work, "drizzle"))
 
-    const { runMigrations } = await loadMigrateModule()
-    let err: Error | null = null
-    try {
-      runMigrations()
-    } catch (e) {
-      err = e as Error
-    }
-    expect(err, "迁移文件被改动时应报错").not.toBeNull()
-    expect(err!.message).toMatch(/迁移未完整应用/)
-    expect(err!.message).toMatch(/0000_a/)
+    const row = sqlite
+      .prepare("SELECT created_at, hash FROM __drizzle_migrations")
+      .get() as { created_at: number; hash: string }
+    sqlite.close()
+
+    // 与 journal 的 when 严格相等（字符串与数值两种形式）
+    expect(String(row.created_at)).toBe(String(WHEN))
+    expect(Number(row.created_at)).toBe(WHEN)
+    // 毫秒时间戳在 JS number 的精确整数范围内
+    expect(Number.isSafeInteger(Number(row.created_at))).toBe(true)
   })
 
   it("journal 结构异常（entries 不是数组）：抛可读错误而非 TypeError", async () => {

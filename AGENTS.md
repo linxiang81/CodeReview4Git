@@ -64,7 +64,26 @@ docs/p0-findings.md   # 环境实测结论
 - **迁移「已生效」判定：身份用 when，内容用 hash**：`__drizzle_migrations` 里 `created_at` 存的是 journal 的 `when`（= drizzle 的 `folderMillis`，迁移的身份），`hash` 存的是迁移文件内容的 sha256。`src/db/migrate.ts` 的 `classifyMigrations` 先按 `when` 认定身份，再按 `hash` 校验内容有没有被改动过。**只看 hash 会漏**——journal 里两条不同 tag 的 .sql 内容完全相同（sha256 相同）时，先应用的那条会让后一条被误判为已应用（实测：已应用 when=3000 的 0000_a，再引入内容相同、when=500 的 0001_b，drizzle 静默跳过 0001_b，按 hash 判定会认为它已应用 → 假阴性）；**只看 when 会漏**「已应用的迁移文件事后被改动」
 - **迁移目录探测的 standalone 判据不依赖 Next 私有变量**：`__NEXT_PRIVATE_STANDALONE_CONFIG` 是私有 API（下划线前缀 = 无稳定性承诺），Next 大版本升级后可能改名或移除，届时向上探测会静默失效。故保留第二判据：standalone 的 server.js 会 `process.chdir(__dirname)`，cwd 末段是 `standalone`、上级是 `.next`，用形状判断即可，不依赖任何私有变量
 - **`__drizzle_migrations` 表结构要先校验**：极旧版本 / 手工建表的场景下可能没有 `hash` 列，drizzle 自己的 migrator 会先 SELECT hash → 抛 `no such column: hash`（与真实根因无关的错）。故 `assertMigrationsTableSchema()` 在 `migrate()` **之前**查列并给出可读提示
-- **迁移未生效的错误信息按根因分两段**：根因 A（when 回退被静默跳过）→ 建议改 when；根因 B（已应用的迁移文件被改动）→ **明确警告不要改 when**（改大会让 drizzle 重跑已生效的 SQL，撞 "table already exists"，让库更糟），应还原文件或手工 UPDATE hash。两段建议方向相反，混在一起会误导操作
+- **迁移未生效分两种，严重程度不同**：
+  - **missing**（when 回退，迁移被 drizzle 静默跳过）→ **硬拦截**，启动失败。
+    drizzle 判重只看 `when`，`when` 没变就不会重跑 → 库结构永远缺这部分，
+    新代码访问新列直接 `no such column`。修复：改 `when`（SQL 已生效时）
+    或手工执行 SQL + 补记记录。
+  - **drifted**（已应用的迁移文件事后被改动，hash 对不上）→ **只告警，不阻断**。
+    drizzle 按 `when` 判重、`when` 未变就不会重跑 → 库结构仍由当初执行的 SQL
+    决定，**不影响运行时功能**。实测：文件被改后 drizzle 不报错也不重跑。
+    阻断它会造成不必要的运维中断（给已应用的迁移加一行注释就会 hash 变）。
+    真正影响运行时的「库结构与 schema.ts 不一致」（缺列 → 运行期 500）由漂移检查硬拦。
+    ⚠️ 无论哪种根因都**不要改 journal 里的 when**（对 drifted 尤其致命：改大会让
+    drizzle 重跑已生效的 SQL，撞 "table already exists"，库停在中间状态）。
+- **`__drizzle_migrations` 表结构要校验两列**：drizzle 建的是
+  `(id, hash, created_at)`——`created_at` 存迁移的 when（身份），`hash` 存文件
+  内容的 sha256。**两列都要查**：只查 hash 会让「有 hash 但缺 created_at」的表
+  漏过去，下一步 `SELECT created_at, hash` 就抛 `no such column: created_at`。
+  校验必须在 `migrate()` **之前**（drizzle 自己的 migrator 会先 SELECT，抢先抛那句错）
+- **不能用「归一化后的哈希」对比库里的 hash**：drizzle 写入库的是**原始字节**的
+  sha256，原始文件的归一化哈希无法从库里反推。所以纯注释/空白改动必然被判为
+  hash 不符——只能靠「drifted 只告警」来降低误伤成本，不能靠归一化消除
 - **drizzle migrator 会静默跳过 `when` 回退的迁移**：判重逻辑是 `Number(lastDbMigration.created_at) < migration.folderMillis`（`node_modules/drizzle-orm/sqlite-core/dialect.js` 的 `migrate()`，drizzle-orm@0.45.x；实测该字面量存在），**不报错、不回滚**。触发条件在真实升级里不罕见：机器时钟回调、cherry-pick 合并两个分支的 journal、手工编辑 `meta/_journal.json`。命中后新代码访问新列直接 `no such column`，日志里一句错误都没有。`src/db/migrate.ts` 的校验就是专门堵这个洞的；`tests/db/migrate.test.ts` 有对应回归用例
 - **测试文件不放 `src/` 下**：Next/Turbopack 生成 standalone 产物时，会把 **instrumentation 依赖链所在目录的整个内容**原样 COPY 进去（实测 `src/db/` 下的 `.ts`、甚至 `.txt` 都会进 `.next/standalone/src/db/`）。`src/instrumentation.ts` → `@/db/migrate` → `@/db` 这条链让 `src/db/` 整目录进产物。后果：① 测试代码进生产镜像；② vitest 默认 exclude 不含 `.next/`，`npm test` 会把产物里的测试副本也当测试跑一遍，在错误 cwd 下失败（报一堆与代码无关的失败）。故数据库相关测试放 `tests/db/`；`tests/build-hygiene.test.ts` 有守卫。`src/lib/` 不受影响（不在依赖链上）。Next 的 `outputFileTracingExcludes` 在 Windows 上无效（内部 `path.join` 拼绝对路径得到反斜杠，picomatch 的 `**` 跨不过去，实测所有 pattern 都 match=false）
 - **vitest 的 exclude 要含 `.next/`**：vitest 默认 exclude 只有 `**/node_modules/**` 与 `**/.git/**`，`.next/` 不在其中，见 `vitest.config.mts`

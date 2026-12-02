@@ -43,7 +43,7 @@ docker build -t codereview4git:latest --build-arg OCR_VERSION=1.14.6 .
 2. `git --version` 通过 `grep -qE 'git version 2\.(4[1-9]|[5-9][0-9])'` —— Git 低于 2.41 直接失败
 3. `ocr version` + `test -f /root/.opencodereview/config.json` —— OCR 安装成功且全局配置已物化
 4. `test ! -e /app/.env && test ! -e /app/data/app.db && test ! -d /app/.git` —— 本地密钥与 SQLite 库没被 tracing 意外带进镜像
-5. 迁移 SQL 完整性 —— `drizzle/meta/_journal.json` 里每条迁移都有对应 `.sql`，少一条直接构建失败（否则容器启动时 migrator 抛错、进程退出）
+5. 迁移 SQL 完整性 —— `drizzle/meta/_journal.json` 里每条迁移都有对应 `.sql`，少一条直接构建失败（否则容器启动时 migrator 抛错、进程退出）。断言写成**单段 node 脚本**（不依赖 `&&` / `||` 的 shell 语义，维护者改错 exit 码不会让断言被静默绕过），覆盖 5 种情况：缺 journal、journal 非法 JSON、entries 不是数组、**entries 为空数组**、缺 `.sql`
 
 > 构建上下文**不含** `data/`（见 `.dockerignore`），但那是另一条通路：`@vercel/nft` 的静态分析直接读项目目录，`.dockerignore` 拦不住它，所以上面第 4 条断言是必须的。
 
@@ -238,7 +238,8 @@ docker compose ps
 | 浏览器能访问，但容器一直 `unhealthy` | `HOSTNAME` 被覆盖了。standalone `server.js` 按 `process.env.HOSTNAME` 决定绑定地址，Docker 默认给的是容器 ID，于是只绑容器主机名：端口发布（走容器 IP）照常，容器内 `127.0.0.1:37031` 探活 `ECONNREFUSED`。镜像内已固定 `HOSTNAME=0.0.0.0`，`docker run -e HOSTNAME=...` 会打破它 |
 | 审核报 `spawn ocr ENOENT` | 镜像内没有 OCR：用了非本仓库 Dockerfile 构建的镜像，或换过 `OCR_VERSION` 未重建。`docker exec cr4g ocr version` 自检；`docker compose up -d --build` 重建 |
 | 启动即报 `No file ./drizzle/0000_*.sql found in ./drizzle folder` | 迁移 SQL 没进镜像。tracing 只跟得上 `drizzle/meta/*.json`，`migrator` 运行期 `readdirSync` 出来的 `.sql` 追不到。确认 `Dockerfile` 里 `COPY --from=builder /app/drizzle ./drizzle` 仍在，且 `next.config.ts` 的 `outputFileTracingIncludes` 含 `./drizzle/**/*.sql` |
-| 启动即报 `数据库迁移未完整应用：xxx` | 报错信息分「根因 A」和「根因 B」两段，**按对应段落处理，不要混用**：<br>**根因 A**（when 时间戳回退，迁移被 drizzle 静默跳过）→ SQL 已生效就改 `drizzle/meta/_journal.json` 的 `when`；未生效就手工执行对应 `.sql` 并补记 `__drizzle_migrations`（`created_at` = 该条目的 when，`hash` = 文件 sha256）<br>**根因 B**（已应用的迁移文件事后被改动）→ **不要改 when**（会让 drizzle 重跑已生效的 SQL，撞 "table already exists"）。应还原 `.sql` 文件，或手工 `UPDATE __drizzle_migrations SET hash = '<当前文件 sha256>'` |
+| 启动即报 `数据库迁移未完整应用：xxx` | 迁移的 `when` 时间戳小于库中已应用的最大值，drizzle migrator **静默跳过**（不报错）→ 库结构永远缺这部分 → 启动失败。按报错里的「根因 A」处理：SQL 已生效就改 `drizzle/meta/_journal.json` 的 `when`；未生效就手工执行对应 `.sql` 并补记 `__drizzle_migrations`（`created_at` = 该条目的 when，`hash` = 文件 sha256） |
+| 启动日志有 `[migrate] 警告：…迁移文件与库里的记录不一致` | 已应用的迁移文件事后被改动（hash 对不上）。**不影响运行**，可稍后处理：先 `PRAGMA table_info` 核对库结构与文件是否一致，一致则 `UPDATE __drizzle_migrations SET hash = '<当前文件 sha256>' WHERE created_at = …` 对齐。⚠️ 不要改 journal 里的 when（改大会让 drizzle 重跑已生效的 SQL） |
 | 启动即报 `数据库结构与 schema.ts 不一致` | `src/db/schema.ts` 改了但没生成迁移。执行 `npx drizzle-kit generate`，把 `drizzle/` 目录随代码一起提交后重建镜像 |
 | 页面样式/字体全丢，或 favicon 404 | `public/` 与 `.next/static` 没 COPY 进镜像。standalone 设计上不带这两个目录（交给 CDN），必须手工 COPY |
 | 报告页代码块没有高亮 / 报找不到 `onig.wasm` | `shiki` 的 oniguruma 引擎在运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，NFT 追不到。`next.config.ts` 的 `outputFileTracingIncludes` 已纳入该文件；改过这份配置要重建镜像才生效 |

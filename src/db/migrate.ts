@@ -198,7 +198,12 @@ function classifyMigrations(
   return result
 }
 
-/** 计算迁移文件的 sha256（drizzle migrator 用的同一算法），读不到返回 null。 */
+/**
+ * 计算迁移文件内容的 sha256（与 drizzle migrator 同一算法），读不到返回 null。
+ *
+ * 注：drizzle 写入库里的是**原始字节**的哈希，所以这里必须用原始字节
+ * 才能与库里的值对上——不能对内容做归一化后再比。
+ */
 function hashMigrationFile(folder: string, tag: string): string | null {
   try {
     const sql = fs.readFileSync(path.join(folder, `${tag}.sql`))
@@ -293,12 +298,23 @@ function findSchemaDrift(): string[] {
 }
 
 /**
- * 校验 `__drizzle_migrations` 表的结构（表存在时才查）。
+ * `__drizzle_migrations` 表必须有的列。
  *
  * drizzle 建的这张表是 `(id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)`。
- * 极旧版本升级或手工建表的场景下可能**没有 hash 列**：
- *   - drizzle 自己的 migrator 会先 SELECT hash → 抛 "no such column: hash"
- *   - 我们的校验也会 SELECT hash → 同样抛这句
+ * `created_at` 存的是 journal 的 `when`（= drizzle 的 `folderMillis`，迁移的身份），
+ * `hash` 存的是迁移文件内容的 sha256。**两列都要校验**：
+ * 只查 hash 会让「有 hash 但缺 created_at」的表漏过去，下一步
+ * `SELECT created_at, hash FROM ...` 就抛 "no such column: created_at"——
+ * 正是这次重构想消除的「与真实根因无关的难读错误」。
+ */
+const REQUIRED_MIGRATION_COLUMNS = ["hash", "created_at"] as const
+
+/**
+ * 校验 `__drizzle_migrations` 表的结构（表存在时才查）。
+ *
+ * 极旧版本升级或手工建表的场景下可能缺列：
+ *   - drizzle 自己的 migrator 会先 SELECT hash / created_at → 抛 "no such column: ..."
+ *   - 我们的校验也会 SELECT → 同样抛这句
  * 两者都是与真实根因（旧表结构）毫无关联的错。故在 migrate() **之前**
  * 先查列，缺列时给出可读的提示。
  *
@@ -318,11 +334,14 @@ function assertMigrationsTableSchema(): void {
       name: string
     }[]
   ).map((c) => c.name)
-  if (columns.includes("hash")) return
+  const missing = REQUIRED_MIGRATION_COLUMNS.filter((c) => !columns.includes(c))
+  if (missing.length === 0) return
 
   throw new Error(
-    `__drizzle_migrations 表缺少 hash 列（现有列：${columns.join(", ") || "无"}）。\n` +
-      `该表应由 drizzle 自动创建，结构为 (id, hash, created_at)。` +
+    `__drizzle_migrations 表缺少必需的列：${missing.join(", ")}` +
+      `（现有列：${columns.join(", ") || "无"}）。\n` +
+      `该表应由 drizzle 自动创建，结构为 (id, hash, created_at)，` +
+      `其中 created_at 存迁移的 when（迁移身份）、hash 存迁移文件内容的 sha256。\n` +
       `若是手工建表或极旧版本残留：删掉这张表后重启，drizzle 会按新结构重建；` +
       `但已应用迁移的记录会丢失——drizzle 靠它判重，丢了会重跑所有迁移，` +
       `所以删表前请确认所有迁移都是幂等的（重复执行不报错）。`,
@@ -359,43 +378,54 @@ export function runMigrations(): void {
   const missing = (journal?.entries ?? []).filter((e) => states.get(e.tag) === "missing")
   const drifted = (journal?.entries ?? []).filter((e) => states.get(e.tag) === "drifted")
 
-  if (missing.length > 0 || drifted.length > 0) {
-    const lines: string[] = []
-    lines.push(
-      `数据库迁移未完整应用：${[...missing, ...drifted].map((e) => e.tag).join(", ")}。`,
+  /**
+   * drifted（已应用的迁移文件事后被改动）**只告警，不阻断启动**。
+   *
+   * 理由：drizzle 的判重只看 `when`，`when` 没变就不会重跑这条迁移，
+   * 库里的结构仍由当初执行的那份 SQL 决定——**文件内容变了不影响运行时功能**。
+   * 实测：文件被改后 drizzle 不报错也不重跑，只有我们自己的检查会看到 hash 不符。
+   *
+   * 阻断它会造成不必要的运维中断：给已应用的迁移加一行注释、调整一下缩进，
+   * 都会让 hash 变化，但这是完全无害的改动。而真正会影响运行时的
+   * 「库结构与 schema.ts 不一致」（缺列 → 运行期 500）由下面的漂移检查硬拦。
+   *
+   * 告警里给出快速核验与对齐手段，让运维自行决定要不要处理。
+   */
+  if (drifted.length > 0) {
+    console.warn(
+      [
+        `[migrate] 警告：${drifted.length} 条已应用的迁移文件与库里的记录不一致（内容哈希对不上）：` +
+          drifted.map((e) => `${e.tag} (when=${e.when})`).join(", "),
+        `  这不影响运行：drizzle 按 when 判重，when 未变就不会重跑，库结构仍由当初执行的 SQL 决定。`,
+        `  常见原因是事后给已应用的迁移加了注释或调整了格式。`,
+        `  若确认库的现状与当前文件一致（PRAGMA table_info 核对），可手工对齐哈希消除告警：`,
+        `    UPDATE __drizzle_migrations SET hash = '<当前 .sql 的 sha256>' WHERE created_at = ${drifted
+          .map((e) => e.when)
+          .join(" 或 ")};`,
+        `  ⚠️ 不要改 journal 里的 when：改大会让 drizzle 认为该迁移未应用并重新执行，`,
+        `     而它的 SQL 早已生效，重跑会撞 "table already exists"。`,
+      ].join("\n"),
     )
+  }
 
-    if (missing.length > 0) {
-      lines.push(
-        `\n【根因 A：when 时间戳回退，迁移被 drizzle 静默跳过】` +
-          `\n  ${missing.map((e) => `${e.tag} (when=${e.when})`).join(", ")}` +
-          `\n  drizzle 的判重逻辑是「迁移的 when 必须大于库里已应用的最大 when」，` +
-          `\n  小于则跳过且不报错（典型触发：时钟回调、cherry-pick 合并 journal、手工编辑）。` +
-          `\n  修复（二选一，取决于该 SQL 是否已经在库里生效）：` +
-          `\n    A1 SQL 已生效（库里有对应的表/列）：` +
-          `\n       把 drizzle/meta/_journal.json 中该条目的 when 改成大于已应用的最大值即可。` +
-          `\n    A2 SQL 未生效（库里查不到对应表/列）：` +
-          `\n       先在库里手工执行 ${missing.map((e) => e.tag + ".sql").join(", ")} 的内容，` +
-          `\n       再向 __drizzle_migrations 插入一条记录：` +
-          `\n         created_at = 该条目的 when，hash = 该 .sql 文件内容的 sha256` +
-          `\n       （两者填错都会让下次启动再次报错）。`,
-      )
-    }
+  if (missing.length > 0) {
+    const lines: string[] = []
+    lines.push(`数据库迁移未完整应用：${missing.map((e) => e.tag).join(", ")}。`)
 
-    if (drifted.length > 0) {
-      lines.push(
-        `\n【根因 B：已应用的迁移文件事后被改动，内容哈希对不上】` +
-          `\n  ${drifted.map((e) => `${e.tag} (when=${e.when})`).join(", ")}` +
-          `\n  ⚠️ 这个根因**不要**改 when！把 when 改大会让 drizzle 认为该迁移未应用并**重新执行**，` +
-          `\n     而它的 SQL 早已生效，重跑会撞 "table already exists" 之类错误，让库的状态更糟。` +
-          `\n  修复（二选一）：` +
-          `\n    B1 把该 .sql 文件还原成已应用时的内容（推荐；用 git 看历史版本）。` +
-          `\n    B2 确认库里的结构确实与当前 .sql 一致（PRAGMA table_info 核对），` +
-          `\n       然后手工 UPDATE __drizzle_migrations SET hash = '<当前 .sql 的 sha256>'` +
-          `\n       WHERE created_at = ${drifted.map((e) => e.when).join(" 或 ")}` +
-          `\n       让记录与文件重新对齐（不会重跑任何 SQL）。`,
-      )
-    }
+    lines.push(
+      `\n【根因 A：when 时间戳回退，迁移被 drizzle 静默跳过】` +
+        `\n  ${missing.map((e) => `${e.tag} (when=${e.when})`).join(", ")}` +
+        `\n  drizzle 的判重逻辑是「迁移的 when 必须大于库里已应用的最大 when」，` +
+        `\n  小于则跳过且不报错（典型触发：时钟回调、cherry-pick 合并 journal、手工编辑）。` +
+        `\n  修复（二选一，取决于该 SQL 是否已经在库里生效）：` +
+        `\n    A1 SQL 已生效（库里有对应的表/列）：` +
+        `\n       把 drizzle/meta/_journal.json 中该条目的 when 改成大于已应用的最大值即可。` +
+        `\n    A2 SQL 未生效（库里查不到对应表/列）：` +
+        `\n       先在库里手工执行 ${missing.map((e) => e.tag + ".sql").join(", ")} 的内容，` +
+        `\n       再向 __drizzle_migrations 插入一条记录：` +
+        `\n         created_at = 该条目的 when，hash = 该 .sql 文件内容的 sha256` +
+        `\n       （两者填错都会让下次启动再次报错）。`,
+    )
 
     lines.push(
       `\n注意：手工补 SQL 不会校验列类型 / 默认值 / 索引 / 外键，` +
