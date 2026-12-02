@@ -34,6 +34,29 @@ type Journal = {
 }
 
 /**
+ * 判断当前是否跑在 standalone 产物里。
+ *
+ * 首选 `__NEXT_PRIVATE_STANDALONE_CONFIG`：Next 在 standalone 启动时于
+ * `.next/standalone/server.js` 顶部注入它（`node_modules/next/dist/build/utils.js`
+ * 的 `writeAppDependencies` / `next/dist/server/config.js` 读取它），
+ * 时序上早于 instrumentation 的 register()，当前版本（Next 16.4.6）正确。
+ *
+ * ⚠️ 它是**私有 API**（下划线前缀 = 无稳定性承诺）。Next 大版本升级后可能改名
+ * 或移除，届时向上探测会静默失效（候选只剩 ./drizzle），migrator 抛
+ * "Can't find meta/_journal.json file" 且看不出根因是「standalone 标记消失」。
+ * 故保留第二判据：cwd 的形状。standalone 的 server.js 会
+ * `process.chdir(__dirname)`，所以 cwd 末段是 `standalone`、上级是 `.next`。
+ * 这个判据不依赖任何 Next 私有变量，Next 改内部实现也不受影响。
+ */
+function isStandaloneRuntime(): boolean {
+  if (process.env.__NEXT_PRIVATE_STANDALONE_CONFIG) return true
+  const cwd = process.cwd()
+  const base = path.basename(cwd)
+  const parent = path.basename(path.dirname(cwd))
+  return base === "standalone" && parent === ".next"
+}
+
+/**
  * 定位迁移目录。
  *
  * `migrationsFolder` 是 **cwd 相对**路径。裸机 `npm start` / `npm run dev` 的
@@ -46,20 +69,18 @@ type Journal = {
  * migrator 抛 "Can't find meta/_journal.json file"，register() 抛出去，
  * 进程直接退出。
  *
- * 候选策略：**只认 cwd 下的 drizzle**，外加一条**受 standalone 标记约束**的
+ * 候选策略：**只认 cwd 下的 drizzle**，外加一条**受 standalone 判据约束**的
  * 向上探测。
  *
  * - 不做无条件的向上探测：cwd 在项目根时 `../drizzle` 会指到仓库外的目录，
  *   开发机上恰好存在同名无关目录时会被误判成迁移目录并执行错误的迁移集。
  * - 向上探测只在 standalone 产物里才考虑——那里的迁移目录确实可能不在 cwd 下
  *   （镜像布局是 `/app/drizzle` + `/app/.next/standalone/server.js`，
- *   从 standalone 目录启动时需要往上找）。Next 在 standalone 启动时会注入
- *   `__NEXT_PRIVATE_STANDALONE_CONFIG`，用它当标记比猜 `__dirname` 可靠
- *   （构建产物路径因部署方式而异）。
+ *   从 standalone 目录启动时需要往上找）。
  */
 function resolveMigrationsFolder(): string {
   const candidates = [MIGRATIONS_FOLDER]
-  if (process.env.__NEXT_PRIVATE_STANDALONE_CONFIG) {
+  if (isStandaloneRuntime()) {
     // standalone 产物：迁移目录可能在 cwd 的上 1~3 层
     let dir = process.cwd()
     for (let i = 0; i < 3; i++) {
@@ -118,46 +139,63 @@ function readJournal(folder: string): Journal | null {
 }
 
 /**
- * 找出「journal 里有、但数据库里没生效」的迁移。
+ * 一条 journal 条目的落地状态。
  *
- * 判定用 **hash**（迁移文件内容的 sha256），不是 `when`。
+ * - `applied`：库里有对应的记录（created_at == 该条目的 when），且 hash 与
+ *   当前文件一致 → 迁移确实跑过，文件也没被改动。
+ * - `drifted`：库里有对应的记录，但 hash 与当前文件不一致 → 文件事后被改动。
+ * - `missing`：库里没有 created_at == 该条目 when 的记录 → 迁移没跑过。
+ */
+type MigrationState = "applied" | "drifted" | "missing"
+
+/**
+ * 判定每条 journal 条目的落地状态。
  *
- * 背景：drizzle 的 migrator 判重用的是
- * `Number(lastDbMigration.created_at) < migration.folderMillis`
- * （见 `node_modules/drizzle-orm/sqlite-core/dialect.js` 的 `migrate()`，
- * drizzle-orm@0.45.x；判重依据是 `folderMillis`，即 journal 的 `when`）。
- * 也就是说：**只要一条迁移的 `when` 比库里已应用的最大 `when` 小，它会被静默跳过，
- * 不报错、不回滚**。触发条件在真实升级里并不罕见：
- *   - 生成迁移时机器时钟被回调 / 跨时区
- *   - cherry-pick 或手工合并两个分支的 journal
- *   - 手工编辑过 `meta/_journal.json`
+ * 身份认定用 **`when`**（drizzle 用 `folderMillis` = journal 的 when 作为
+ * 迁移的身份，写进 `__drizzle_migrations.created_at`），再用 **hash** 校验
+ * 内容有没有被改动过。
  *
- * 一旦命中，升级后的代码访问新列会直接 `no such column`，
- * 而日志里一句错误都没有——这就是「功能不正常」最难查的形态。
+ * 为什么不能只看 hash：journal 里两条不同 tag 的 .sql 内容完全相同（sha256
+ * 相同）时，先应用的那条写入的 hash 会让后一条命中，后一条被误判为已应用。
+ * 实测复现：已应用 when=3000 的 0000_a，再引入内容相同、when=500 的 0001_b
+ * ——drizzle 静默跳过 0001_b（when 回退），而「只看 hash」会认为它已应用，
+ * 造成假阴性。
  *
- * 用 hash 判定比用 `when` 判定多覆盖一个场景：**已应用的迁移文件被改动**
- * （`when` 不变、hash 变了）——`when` 判定看不见，hash 判定能看见。
+ * 为什么不能只看 when：看不到「已应用的迁移文件事后被改动」
+ * （when 不变、hash 变了）。
  *
  * 覆盖范围（**不是**完备的一致性守卫，别误以为它能抓所有问题）：
- * - ✅ when 回退导致迁移被静默跳过
- * - ✅ 已应用的迁移文件事后被编辑
+ * - ✅ when 回退导致迁移被静默跳过（missing）
+ * - ✅ 已应用的迁移文件事后被编辑（drifted）
  * - ❌ journal 里缺条目但 .sql 还在（migrator 根本不会去跑它）
  * - ❌ .sql 文件丢失（migrator 自己会抛 "No file ... found"，走不到这里）
  * - ❌ 迁移 SQL 跑挂（migrator 中途抛错，register() 直接启动失败）
  */
-function findUnappliedMigrations(
+function classifyMigrations(
   folder: string,
-  appliedHashes: Set<string>,
+  applied: AppliedMigrations,
   journal: Journal | null,
-): JournalEntry[] {
+): Map<string, MigrationState> {
+  const result = new Map<string, MigrationState>()
   const j = journal ?? readJournal(folder)
-  if (!j) return []
-  return j.entries.filter((e) => {
+  if (!j) return result
+  for (const e of j.entries) {
     const hash = hashMigrationFile(folder, e.tag)
     // 读不到 .sql 说明迁移文件缺失，migrator 阶段就会抛错，这里不重复报
-    if (!hash) return false
-    return !appliedHashes.has(hash)
-  })
+    if (!hash) continue
+    // 身份认定：drizzle 按 when（folderMillis）判重，写进 created_at。
+    // 库里可能有多条同 when 的记录（手工补记等），取 hash 匹配的那条；
+    // 同 when 的记录若 hash 都对不上，视为「该 when 已被占用但内容不同」→ drifted。
+    const candidates = applied.byWhen.get(String(e.when)) ?? []
+    if (candidates.length === 0) {
+      result.set(e.tag, "missing")
+    } else if (candidates.includes(hash)) {
+      result.set(e.tag, "applied")
+    } else {
+      result.set(e.tag, "drifted")
+    }
+  }
+  return result
 }
 
 /** 计算迁移文件的 sha256（drizzle migrator 用的同一算法），读不到返回 null。 */
@@ -170,19 +208,45 @@ function hashMigrationFile(folder: string, tag: string): string | null {
   }
 }
 
-/** 读取库里已应用的迁移 hash（表不存在 = 全新库，返回空）。 */
-function readAppliedHashes(): Set<string> {
+type AppliedMigrations = {
+  /**
+   * 已应用迁移：key = created_at（即 journal 的 when），value = 该 when 下所有
+   * 记录的 hash 列表。
+   *
+   * 以 when 为 key 是因为 drizzle 的判重完全基于 when（`folderMillis`），
+   * 一条迁移在库里的身份就是它的 when。用列表而非单值：手工补记可能留下
+   * 多条同 when 的记录。
+   */
+  byWhen: Map<string, string[]>
+}
+
+/**
+ * 读取库里已应用的迁移记录（表不存在 = 全新库，返回空集合）。
+ *
+ * 表结构已由 `assertMigrationsTableSchema()` 在 migrate() 之前校验过
+ * （hash 列必然存在），这里直接读。
+ */
+function readAppliedMigrations(): AppliedMigrations {
+  const empty: AppliedMigrations = { byWhen: new Map() }
   const sqlite = getSqlite()
   const tableExists = sqlite
     .prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
     )
     .get()
-  if (!tableExists) return new Set()
+  if (!tableExists) return empty
+
   const rows = sqlite
-    .prepare("SELECT hash FROM __drizzle_migrations")
-    .all() as { hash: string }[]
-  return new Set(rows.map((r) => String(r.hash)))
+    .prepare("SELECT created_at, hash FROM __drizzle_migrations")
+    .all() as { created_at: number; hash: string }[]
+  const byWhen = new Map<string, string[]>()
+  for (const r of rows) {
+    const key = String(r.created_at)
+    const list = byWhen.get(key)
+    if (list) list.push(String(r.hash))
+    else byWhen.set(key, [String(r.hash)])
+  }
+  return { byWhen }
 }
 
 /**
@@ -229,6 +293,43 @@ function findSchemaDrift(): string[] {
 }
 
 /**
+ * 校验 `__drizzle_migrations` 表的结构（表存在时才查）。
+ *
+ * drizzle 建的这张表是 `(id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)`。
+ * 极旧版本升级或手工建表的场景下可能**没有 hash 列**：
+ *   - drizzle 自己的 migrator 会先 SELECT hash → 抛 "no such column: hash"
+ *   - 我们的校验也会 SELECT hash → 同样抛这句
+ * 两者都是与真实根因（旧表结构）毫无关联的错。故在 migrate() **之前**
+ * 先查列，缺列时给出可读的提示。
+ *
+ * 表不存在 = 全新库，drizzle 会自己建，无需校验。
+ */
+function assertMigrationsTableSchema(): void {
+  const sqlite = getSqlite()
+  const tableExists = sqlite
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
+    )
+    .get()
+  if (!tableExists) return
+
+  const columns = (
+    sqlite.prepare("SELECT name FROM pragma_table_info('__drizzle_migrations')").all() as {
+      name: string
+    }[]
+  ).map((c) => c.name)
+  if (columns.includes("hash")) return
+
+  throw new Error(
+    `__drizzle_migrations 表缺少 hash 列（现有列：${columns.join(", ") || "无"}）。\n` +
+      `该表应由 drizzle 自动创建，结构为 (id, hash, created_at)。` +
+      `若是手工建表或极旧版本残留：删掉这张表后重启，drizzle 会按新结构重建；` +
+      `但已应用迁移的记录会丢失——drizzle 靠它判重，丢了会重跑所有迁移，` +
+      `所以删表前请确认所有迁移都是幂等的（重复执行不报错）。`,
+  )
+}
+
+/**
  * 执行迁移。
  *
  * 失败时抛出的异常会一路冒到 `register()`，让 Next 报
@@ -247,30 +348,61 @@ export function runMigrations(): void {
   // 先校验 journal 结构，再交给 drizzle：drizzle 自己不校验，
   // 结构坏掉时它会抛 "journal.entries is not iterable" 这种难读的错。
   const journal = readJournal(folder)
+  // 同理，先校验迁移记录表的结构，否则 drizzle 会先抛 "no such column: hash"。
+  assertMigrationsTableSchema()
 
   const db = getDb()
   migrate(db, { migrationsFolder: folder })
 
-  const unapplied = findUnappliedMigrations(folder, readAppliedHashes(), journal)
-  if (unapplied.length > 0) {
-    const details = unapplied
-      .map((e) => `${e.tag} (when=${e.when})`)
-      .join(", ")
-    const sqlFiles = unapplied.map((e) => `${e.tag}.sql`).join(", ")
-    throw new Error(
-      `数据库迁移未完整应用：${details}。\n` +
-        `常见原因：该迁移的 when 时间戳小于库中已应用的最大时间戳，` +
-        `drizzle migrator 会静默跳过（不报错）；` +
-        `或已应用的迁移文件事后被改动（内容哈希对不上）。\n` +
-        `修复前请先确认对应 SQL 是否已经在库里生效：\n` +
-        `  - 已生效（只是 when 被写小了 / 哈希对不上）：` +
-        `把 drizzle/meta/_journal.json 中这些条目的 when 改成大于已应用的最大值即可；\n` +
-        `  - 未生效：在库里手工执行 ${sqlFiles} 的内容，` +
-        `再向 __drizzle_migrations 插入一条 hash 为该文件 sha256、created_at 为当前毫秒时间戳的记录` +
-        `（两者填错都会让下次启动再次报错）。\n` +
-        `注意：手工补 SQL 不会校验列类型 / 默认值 / 索引 / 外键，` +
+  const applied = readAppliedMigrations()
+  const states = classifyMigrations(folder, applied, journal)
+  const missing = (journal?.entries ?? []).filter((e) => states.get(e.tag) === "missing")
+  const drifted = (journal?.entries ?? []).filter((e) => states.get(e.tag) === "drifted")
+
+  if (missing.length > 0 || drifted.length > 0) {
+    const lines: string[] = []
+    lines.push(
+      `数据库迁移未完整应用：${[...missing, ...drifted].map((e) => e.tag).join(", ")}。`,
+    )
+
+    if (missing.length > 0) {
+      lines.push(
+        `\n【根因 A：when 时间戳回退，迁移被 drizzle 静默跳过】` +
+          `\n  ${missing.map((e) => `${e.tag} (when=${e.when})`).join(", ")}` +
+          `\n  drizzle 的判重逻辑是「迁移的 when 必须大于库里已应用的最大 when」，` +
+          `\n  小于则跳过且不报错（典型触发：时钟回调、cherry-pick 合并 journal、手工编辑）。` +
+          `\n  修复（二选一，取决于该 SQL 是否已经在库里生效）：` +
+          `\n    A1 SQL 已生效（库里有对应的表/列）：` +
+          `\n       把 drizzle/meta/_journal.json 中该条目的 when 改成大于已应用的最大值即可。` +
+          `\n    A2 SQL 未生效（库里查不到对应表/列）：` +
+          `\n       先在库里手工执行 ${missing.map((e) => e.tag + ".sql").join(", ")} 的内容，` +
+          `\n       再向 __drizzle_migrations 插入一条记录：` +
+          `\n         created_at = 该条目的 when，hash = 该 .sql 文件内容的 sha256` +
+          `\n       （两者填错都会让下次启动再次报错）。`,
+      )
+    }
+
+    if (drifted.length > 0) {
+      lines.push(
+        `\n【根因 B：已应用的迁移文件事后被改动，内容哈希对不上】` +
+          `\n  ${drifted.map((e) => `${e.tag} (when=${e.when})`).join(", ")}` +
+          `\n  ⚠️ 这个根因**不要**改 when！把 when 改大会让 drizzle 认为该迁移未应用并**重新执行**，` +
+          `\n     而它的 SQL 早已生效，重跑会撞 "table already exists" 之类错误，让库的状态更糟。` +
+          `\n  修复（二选一）：` +
+          `\n    B1 把该 .sql 文件还原成已应用时的内容（推荐；用 git 看历史版本）。` +
+          `\n    B2 确认库里的结构确实与当前 .sql 一致（PRAGMA table_info 核对），` +
+          `\n       然后手工 UPDATE __drizzle_migrations SET hash = '<当前 .sql 的 sha256>'` +
+          `\n       WHERE created_at = ${drifted.map((e) => e.when).join(" 或 ")}` +
+          `\n       让记录与文件重新对齐（不会重跑任何 SQL）。`,
+      )
+    }
+
+    lines.push(
+      `\n注意：手工补 SQL 不会校验列类型 / 默认值 / 索引 / 外键，` +
         `请用 PRAGMA table_info / .schema 复核结果。`,
     )
+
+    throw new Error(lines.join("\n"))
   }
 
   const drift = findSchemaDrift()

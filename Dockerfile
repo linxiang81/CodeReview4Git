@@ -95,10 +95,11 @@ COPY standalone-entry.js ./
 # 少一条，容器启动时 migrator 抛 "No file ./drizzle/000X_*.sql found"，进程直接退出。
 # 与其等到部署后才发现起不来，不如在构建期就失败。
 #
-# 先断言 _journal.json 存在再解析：否则 readFileSync 抛 ENOENT，
-# 虽然仍非零退出，但只留一长串 node 原始 stack，定位体验差。
+# 用 `|| { echo ...; exit 1; }` 而不是裸 `test -f`：裸 test 在文件不存在时
+# 只以退出码 1 失败，**不输出任何信息**，构建日志里看不出是哪一步断的。
 RUN test -f /app/drizzle/meta/_journal.json \
-    && node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/app/drizzle/meta/_journal.json','utf8'));if(!Array.isArray(j.entries)){console.error('迁移 journal 缺少 entries 数组');process.exit(1)}const missing=j.entries.filter(e=>!fs.existsSync('/app/drizzle/'+e.tag+'.sql')).map(e=>e.tag);if(missing.length){console.error('缺失迁移 SQL: '+missing.join(', '));process.exit(1)}console.log('迁移 SQL 完整: '+j.entries.length+' 条')"
+    || { echo "错误：缺少 /app/drizzle/meta/_journal.json（迁移目录没 COPY 进来？）"; exit 1; } \
+    && node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/app/drizzle/meta/_journal.json','utf8'));if(!Array.isArray(j.entries)){console.error('错误：迁移 journal 缺少 entries 数组');process.exit(1)}const missing=j.entries.filter(e=>!fs.existsSync('/app/drizzle/'+e.tag+'.sql')).map(e=>e.tag);if(missing.length){console.error('错误：缺失迁移 SQL: '+missing.join(', '));process.exit(1)}console.log('迁移 SQL 完整: '+j.entries.length+' 条')"
 
 # 断言本地机密与数据没进镜像：.dockerignore 只挡构建上下文，NFT 静态分析是另一条独立通路，
 # 两者任一失效都可能把 .env（CRED_MASTER_KEY）或 data/app.db 打进层里 —— 后者还会被命名卷

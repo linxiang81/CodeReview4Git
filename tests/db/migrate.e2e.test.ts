@@ -255,6 +255,140 @@ describe("runMigrations 端到端", () => {
     expect(skippedTables).not.toContain("t_skipped")
   })
 
+  it("journal 里两条迁移内容完全相同且后者 when 回退：仍能检出后者未应用", async () => {
+    // 回归：早期实现按 hash 判定，会把「内容相同」的后一条误判为已应用（假阴性）。
+    // 实测：已应用 when=3000 的 0000_a，再引入内容相同、when=500 的 0001_b，
+    // drizzle 静默跳过 0001_b，按 hash 判定却认为它已应用。
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const SAME = "CREATE TABLE t_same (id integer);"
+    const seedDir = makeMigrationSet(
+      seedWork,
+      [{ idx: 0, version: "6", when: 3000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": SAME },
+    )
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    makeMigrationSet(
+      workDir,
+      [
+        { idx: 0, version: "6", when: 3000, tag: "0000_a", breakpoints: true },
+        { idx: 1, version: "6", when: 500, tag: "0001_b", breakpoints: true },
+      ],
+      { "0000_a": SAME, "0001_b": SAME },
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "内容相同的后一条被静默跳过，应报错").not.toBeNull()
+    expect(err!.message).toMatch(/0001_b/)
+  })
+
+  it("__drizzle_migrations 缺 hash 列：给出可读错误而非 no such column", async () => {
+    // 极旧版本 / 手工建表的场景：表里没有 hash 列
+    const dbPath = path.join(dataDir, "app.db")
+    const sqlite = new Database(dbPath)
+    sqlite.exec(
+      "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, created_at numeric)",
+    )
+    sqlite.close()
+
+    // 迁移目录存在（避免 migrator 先报目录缺失）
+    makeMigrationSet(workDir)
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err, "缺 hash 列时应报错").not.toBeNull()
+    expect(err!.message).toMatch(/缺少 hash 列/)
+    expect(err!.message).not.toMatch(/no such column/)
+  })
+
+  it("迁移文件被改动：错误信息区分根因，且不给出「改 when」的错误建议", async () => {
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const seedDir = makeMigrationSet(
+      seedWork,
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t_base (id integer);" },
+    )
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    // 事后编辑已应用的迁移文件（when 不变，hash 变了）
+    makeMigrationSet(
+      workDir,
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t_base (id integer, extra text);" },
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err).not.toBeNull()
+    expect(err!.message).toMatch(/根因 B/)
+    // 根因 B 绝不能建议改 when（那会让 drizzle 重跑已生效的 SQL）
+    const bSection = err!.message.slice(err!.message.indexOf("根因 B"))
+    expect(bSection).toMatch(/不要.*改 when/)
+    expect(bSection).not.toMatch(/把 drizzle\/meta\/_journal\.json 中该条目的 when 改成/)
+    // 只有一个根因时不应出现另一个根因的段落
+    expect(err!.message).not.toMatch(/根因 A/)
+  })
+
+  it("when 回退：错误信息给出「改 when」的建议（根因 A）", async () => {
+    const seedWork = path.join(TMP, "seedwork")
+    fs.mkdirSync(seedWork, { recursive: true })
+    const seedDir = makeMigrationSet(
+      seedWork,
+      [{ idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true }],
+      { "0000_a": "CREATE TABLE t_base (id integer);" },
+    )
+    const dbPath = path.join(dataDir, "app.db")
+    seedDb(dbPath, seedDir).close()
+
+    makeMigrationSet(
+      workDir,
+      [
+        { idx: 0, version: "6", when: 1000, tag: "0000_a", breakpoints: true },
+        { idx: 1, version: "6", when: 500, tag: "0001_b", breakpoints: true },
+      ],
+      {
+        "0000_a": "CREATE TABLE t_base (id integer);",
+        "0001_b": "CREATE TABLE t_skipped (id integer);",
+      },
+    )
+    process.chdir(workDir)
+
+    const { runMigrations } = await loadMigrateModule()
+    let err: Error | null = null
+    try {
+      runMigrations()
+    } catch (e) {
+      err = e as Error
+    }
+    expect(err).not.toBeNull()
+    expect(err!.message).toMatch(/根因 A/)
+    expect(err!.message).toMatch(/把 drizzle\/meta\/_journal\.json 中该条目的 when 改成/)
+    expect(err!.message).not.toMatch(/根因 B/)
+  })
+
   it("schema.ts 期望的列在库里缺失：明确报错", async () => {
     // 用只到 idx=1 的迁移建库 —— review_records 还没有 commits_json 等列
     const seedWork = path.join(TMP, "seedwork")
@@ -372,6 +506,21 @@ describe("runMigrations 端到端", () => {
     } finally {
       delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG
     }
+  })
+
+  it("standalone 标记消失时靠 cwd 形状仍能找到父级目录", async () => {
+    // 回归：`__NEXT_PRIVATE_STANDALONE_CONFIG` 是 Next 私有 API（下划线前缀），
+    // 大版本升级后可能改名或移除。standalone 的 server.js 会 process.chdir(__dirname)，
+    // 所以 cwd 末段是 standalone、上级是 .next —— 用它做不依赖私有变量的兜底判据。
+    const root = path.join(TMP, "standalone-root2")
+    const standaloneDir = path.join(root, ".next", "standalone")
+    fs.mkdirSync(standaloneDir, { recursive: true })
+    makeMigrationSet(root)
+    process.chdir(standaloneDir)
+    delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG
+
+    const { runMigrations } = await loadMigrateModule()
+    expect(() => runMigrations()).not.toThrow()
   })
 
   it("非 standalone 时不做父级探测（避免误命中仓库外的同名目录）", async () => {
