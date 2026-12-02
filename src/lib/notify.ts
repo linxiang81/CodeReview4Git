@@ -5,6 +5,7 @@ import { projects, reviewRecords } from "@/db/schema"
 import { getBaseUrl } from "@/lib/settings"
 import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
 import { commitLine } from "@/lib/commit-info"
+import { formatReviewBase } from "@/lib/format"
 import {
   listEnabledProjectNotifyConfigs,
   listEnabledSystemNotifyConfigs,
@@ -43,7 +44,7 @@ export function buildReviewMessage(
   const lines = [
     `**项目**: ${project.name}`,
     `**分支**: ${record.branch ?? "-"}`,
-    `**范围**: ${shortSha(record.fromRef)} → ${shortSha(record.toRef)}${record.commitSha ? `（commit ${shortSha(record.commitSha)}）` : ""}`,
+    `**范围**: ${formatReviewBase(record.fromRef, true)} → ${shortSha(record.toRef)}${record.commitSha ? `（commit ${shortSha(record.commitSha)}）` : ""}`,
     `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]

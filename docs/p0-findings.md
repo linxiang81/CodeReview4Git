@@ -36,6 +36,7 @@ env: OCR_LLM_URL / OCR_LLM_TOKEN / OCR_LLM_MODEL
 - JSON 顶层结构：`status`("complete"/"skipped")、`llm.{provider,model}`、`summary.{files_reviewed,comments,total_tokens,elapsed}`、`comments[]`、`groups[]`、`session_id`、`manifest.{operation,input.{mode,requested_from,resolved_base,resolved_head,exact_range,source_artifact_sha256},execution.{ocr_version,provider,model},coverage{selected,completed,reused,failed,waived}}`。
 - README.md 等非代码文件默认不被审（规则排除）。
 - `--from/--to` 接受短 SHA，manifest 回填 resolved 全 SHA。
+- 实测 OCR v1.14.6 的 `--from/--to` 使用共同祖先。全 0 SHA 会返回 `is not a valid commit ref`，两个无共同祖先的有效提交会返回 `cannot find merge-base between ...`。空树提交与以它为父提交的目标快照可用于预览首推的全部文件。
 - 空范围（before==after）输出 `status: skipped, message: "Review skipped: no items were selected."`，`source_artifact_sha256` 为空串 SHA。
 - 已知 OCR 内部特性：当 base 提交本身是纯 gitlink（无 .gitmodules 的悬空子模块）提交时，区间产物可能为空导致跳过（人工构造场景，真实仓库罕见）。
 

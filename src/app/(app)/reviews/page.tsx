@@ -14,7 +14,7 @@ import { LocalTime } from "@/components/local-time"
 import { CommentBreakdown } from "@/components/review-stats"
 import { Pagination } from "@/components/pagination"
 import { countScopeCommits } from "@/lib/git-scope"
-import { formatDurationMs } from "@/lib/format"
+import { formatDurationMs, formatReviewBase } from "@/lib/format"
 import {
   Table,
   TableBody,
@@ -244,7 +244,7 @@ export default async function ReviewsPage(props: {
                     )}
                   </div>
                   <div className="text-muted-foreground">
-                    {r.commitSha ? shortRef(r.commitSha) : `${shortRef(r.fromRef)} → ${shortRef(r.toRef)}`}
+                    {r.commitSha ? shortRef(r.commitSha) : `${formatReviewBase(r.fromRef, true)} → ${shortRef(r.toRef)}`}
                   </div>
                 </TableCell>
                 <TableCell>{r.mainAuthorName ?? "-"}</TableCell>

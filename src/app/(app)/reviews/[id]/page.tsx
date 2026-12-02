@@ -6,7 +6,7 @@ import { isAnonymousViewAllowed } from "@/lib/settings"
 import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
 import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/lib/commit-log"
-import { formatDurationMs } from "@/lib/format"
+import { formatDurationMs, formatReviewBase } from "@/lib/format"
 import { countLines, existingLineStart } from "@/lib/code-block"
 import { highlight } from "@/components/shiki-code"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
@@ -142,7 +142,7 @@ export default async function ReviewDetailPage(props: { params: Promise<{ id: st
               <TableRow>
                 <TableHead>范围</TableHead>
                 <TableCell className="font-mono text-xs">
-                  {record.commitSha ?? `${record.fromRef ?? "-"} → ${record.toRef ?? "-"}`}
+                  {record.commitSha ?? `${formatReviewBase(record.fromRef)} → ${record.toRef ?? "-"}`}
                 </TableCell>
               </TableRow>
               <TableRow>

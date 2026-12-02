@@ -51,9 +51,6 @@ export async function POST(
     return NextResponse.json({ ok: true, ignored: "branch_deleted" })
   }
 
-  // 新分支首推：记 push_event + 审核记 skipped
-  const isNewBranch = isZeroSha(parsed.before)
-
   db.insert(pushEvents)
     .values({
       projectId,
@@ -68,27 +65,7 @@ export async function POST(
     })
     .run()
 
-  if (isNewBranch) {
-    db.insert(reviewRecords)
-      .values({
-        projectId,
-        triggerType: "push",
-        fromRef: parsed.before,
-        toRef: parsed.after,
-        branch: parsed.branch,
-        mainAuthorName: parsed.pusherName,
-        mainAuthorEmail: parsed.pusherEmail,
-        authorsJson: JSON.stringify(parsed.authors),
-        status: "skipped",
-        skipReason: "new_branch_first_push",
-        queuedAt: nowIso(),
-        createdAt: nowIso(),
-      })
-      .run()
-    return NextResponse.json({ ok: true, skipped: "new_branch_first_push" }, { status: 202 })
-  }
-
-  // 去重：同仓库相同 (before, after) 已有 queued/running/success
+  // 首推的全 0 before 不代表实际基准，按分支分别去重
   const dup = db
     .select({ id: reviewRecords.id })
     .from(reviewRecords)
@@ -97,6 +74,7 @@ export async function POST(
         eq(reviewRecords.projectId, projectId),
         eq(reviewRecords.fromRef, parsed.before),
         eq(reviewRecords.toRef, parsed.after),
+        isZeroSha(parsed.before) ? eq(reviewRecords.branch, parsed.branch) : undefined,
         inArray(reviewRecords.status, ["queued", "running", "success"]),
       ),
     )
@@ -150,4 +128,3 @@ export async function POST(
 
   return NextResponse.json({ ok: true, recordId }, { status: 202 })
 }
-

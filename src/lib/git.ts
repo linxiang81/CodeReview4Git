@@ -22,6 +22,7 @@ export type GitSpawnResult = {
 export function runGit(args: string[], env: Record<string, string> = {}): Promise<GitSpawnResult> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, {
+      stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",

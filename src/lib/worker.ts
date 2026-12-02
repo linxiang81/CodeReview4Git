@@ -9,6 +9,8 @@ import { nowIso } from "@/lib/auth"
 import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
 import { runGit, fetchProject } from "@/lib/git"
 import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
+import { resolveFirstPushRange } from "@/lib/git-first-push"
+import { isZeroSha } from "@/lib/webhook-adapters"
 import { getReviewsDir } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewTimeoutMinutes } from "@/lib/settings"
@@ -200,8 +202,23 @@ async function runReview(
     return
   }
 
-  const fromRef = record.fromRef
+  let fromRef = record.fromRef
   const toRef = record.toRef
+  let ocrToRef = toRef
+  const isFirstPush = (record.triggerType === "push" || record.triggerType === "retry") &&
+    fromRef !== null && isZeroSha(fromRef) && toRef !== null
+  if (isFirstPush) {
+    const range = await resolveFirstPushRange(project.localPath, toRef, record.branch, project.defaultBranch)
+    if (range.kind === "empty") {
+      db.update(reviewRecords)
+        .set({ status: "skipped", skipReason: "no_new_commits", commitCount: 0, finishedAt: nowIso() })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+      return
+    }
+    fromRef = range.from
+    ocrToRef = range.ocrTo
+  }
 
   // 空范围（如平台重发的测试事件 before==after）直接跳过
   if (fromRef && toRef && fromRef === toRef) {
@@ -231,7 +248,7 @@ async function runReview(
 
   // 采集范围内提交列表快照（best-effort：失败留空，不影响审核流程）
   try {
-    const scope = reviewScopeFromRecord(record)
+    const scope = reviewScopeFromRecord({ ...record, fromRef })
     const snap = scope ? await collectScopeCommitLog(project.localPath, scope) : null
     if (snap) {
       db.update(reviewRecords)
@@ -244,7 +261,7 @@ async function runReview(
   }
 
   // push 触发时校验引用存在
-  if (record.triggerType === "push" && fromRef && toRef) {
+  if (record.triggerType === "push" && !isFirstPush && fromRef && toRef) {
     const check = await runGit(["-C", project.localPath, "cat-file", "-e", `${toRef}^{commit}`])
     if (check.code !== 0) {
       markFailed(recordId, `目标提交 ${toRef?.slice(0, 8)} 不存在于本地仓库`)
@@ -253,7 +270,7 @@ async function runReview(
   }
 
   // 全子模块提交判定（gitlink-only → 跳过）
-  if (fromRef && toRef && record.triggerType === "push") {
+  if (fromRef && toRef && (record.triggerType === "push" || isFirstPush)) {
     const diff = await runGit(["-C", project.localPath, "diff", "--raw", fromRef, toRef])
     if (diff.code === 0) {
       const lines = diff.stdout.split("\n").filter((l) => l.trim().length > 0)
@@ -351,13 +368,13 @@ async function runReview(
   ]
   if (record.triggerType === "manual_commit" && record.commitSha) {
     args.push("--commit", record.commitSha)
-  } else if (fromRef && toRef) {
+  } else if (fromRef && ocrToRef) {
     // 分支名可能只存在于远端跟踪引用（克隆后本地分支只有 HEAD）
     let fromEff = fromRef
-    let toEff = toRef
+    let toEff = ocrToRef
     if (record.triggerType === "manual_branch") {
       const rf = await resolveRef(project.localPath, fromRef)
-      const rt = await resolveRef(project.localPath, toRef)
+      const rt = await resolveRef(project.localPath, ocrToRef)
       if (!rf || !rt) {
         markFailed(recordId, `无法解析分支引用: ${!rf ? fromRef : toRef}（fetch 后仍不存在）`)
         return
