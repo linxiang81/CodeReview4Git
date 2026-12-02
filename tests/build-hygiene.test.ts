@@ -61,7 +61,11 @@ describe("构建产物卫生", () => {
     // 没构建过就跳过（CI 上可能是先跑测试后构建）
     if (!fs.existsSync(standalone)) return
 
-    const offenders = walk(standalone)
+    // 只扫 src/ 目录：instrumentation 的依赖链目录（src/db）是唯一会被
+    // 整目录 COPY 进产物的源码目录；node_modules 下的 .test.js 是第三方
+    // 产物，不归本项目管。全量扫 40MB 的 standalone 会超时。
+    const srcInStandalone = path.join(standalone, "src")
+    const offenders = walk(srcInStandalone)
       .filter((f) => /\.test\.(ts|tsx|js|mjs)$/.test(f))
       .map((f) => path.relative(REPO_ROOT, f))
 

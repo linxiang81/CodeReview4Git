@@ -43,7 +43,7 @@ docker build -t codereview4git:latest --build-arg OCR_VERSION=1.14.6 .
 2. `git --version` 通过 `grep -qE 'git version 2\.(4[1-9]|[5-9][0-9])'` —— Git 低于 2.41 直接失败
 3. `ocr version` + `test -f /root/.opencodereview/config.json` —— OCR 安装成功且全局配置已物化
 4. `test ! -e /app/.env && test ! -e /app/data/app.db && test ! -d /app/.git` —— 本地密钥与 SQLite 库没被 tracing 意外带进镜像
-5. 迁移 SQL 完整性 —— `drizzle/meta/_journal.json` 里每条迁移都有对应 `.sql`，少一条直接构建失败（否则容器启动时 migrator 抛错、进程退出）。断言在 `scripts/assert-migrations.mjs`（**不内联 `node -e`**：内联脚本经 `/bin/sh -c` 执行时 tag 里的反引号等会被 shell 展开或截断；脚本内部自己 `process.exit(1)`，不依赖 shell 的 `&&` / `||` 语义），覆盖 5 种情况：缺 journal、journal 非法 JSON、entries 不是数组、**entries 为空数组**、缺 `.sql`
+5. 迁移 SQL 完整性 —— `drizzle/meta/_journal.json` 里每条迁移都有对应 `.sql`，少一条直接构建失败（否则容器启动时 migrator 抛错、进程退出）。断言在 `scripts/assert-migrations.mjs`（**不内联 `node -e`**：内联脚本经 `/bin/sh -c` 执行时 tag 里的反引号等会被 shell 展开或截断；脚本内部自己 `process.exit(1)`，不依赖 shell 的 `&&` / `||` 语义）。覆盖 8 种情况：缺 journal、journal 非法 JSON、**journal 不是对象**（含内容为 `null`）、entries 不是数组、**entries 为空数组**、**entry 缺 tag / 是 null / tag 类型不对**、缺 `.sql`
 
 > 构建上下文**不含** `data/`（见 `.dockerignore`），但那是另一条通路：`@vercel/nft` 的静态分析直接读项目目录，`.dockerignore` 拦不住它，所以上面第 4 条断言是必须的。
 

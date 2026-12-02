@@ -84,11 +84,17 @@ docs/p0-findings.md   # 环境实测结论
 - **构建期迁移断言在 `scripts/assert-migrations.mjs`**（不内联 `node -e`）：
   内联脚本经 `/bin/sh -c` 执行，双引号包裹时 tag 里的 `"` / 反引号 / `$(...)`
   会被 shell 展开或截断；独立文件没这层转义，还能被本地与 CI 复用
-  （`tests/assert-migrations.test.ts` 有 8 个用例）。脚本内部自己
+  （`tests/assert-migrations.test.ts` 有 12 个用例）。脚本内部自己
   `process.exit(1)`，不依赖 shell 的 `&&` / `||` 语义——真正能绕过
   `test -f X || { ...; exit 1; } && Y` 的路径是**删掉块里的 exit 1**
   （块内最后命令返回 0 → `&& Y` 继续执行 → 整条 RUN 返回 0）；
   把 `exit 1` 换成 `false` 反而**不会**绕过（false 退出码非 0，RUN 仍失败）。
+  脚本对畸形 journal 全部走可读报错（不抛原始 TypeError）：journal 不是对象
+  （含 JSON.parse 返回 null）、entries 不是数组、entries 为空、entry 缺 tag /
+  是 null / tag 类型不对。
+  校验逻辑抽成导出的 `checkMigrationsDir(dir)`，测试直接调用，不必每个用例
+  起一个 node 进程（Windows 上单次约 1.5s，10 个用例就是 15s，会拖垮并行
+  测试的整体超时）。
 - **`__drizzle_migrations` 表结构要校验两列**：drizzle 建的是
   `(id, hash, created_at)`——`created_at` 存迁移的 when（身份），`hash` 存文件
   内容的 sha256。**两列都要查**：只查 hash 会让「有 hash 但缺 created_at」的表

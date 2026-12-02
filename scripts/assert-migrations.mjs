@@ -18,41 +18,78 @@
 // 默认目录：/app/drizzle（镜像内布局）；本地可传参指向仓库的 drizzle/。
 import fs from "node:fs"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 
-const dir = process.argv[2] || "/app/drizzle"
-const journalPath = path.join(dir, "meta", "_journal.json")
+/**
+ * 校验迁移目录，返回错误信息（null = 通过）。
+ *
+ * 抽成函数是为了让测试直接调用，不必每次都起一个 node 进程
+ * （Windows 上单次进程启动约 1.5s，10 个用例就是 15s）。
+ *
+ * @param {string} dir 迁移目录（含 meta/_journal.json）
+ * @returns {string | null} 错误信息；通过时返回 null
+ */
+export function checkMigrationsDir(dir) {
+  const journalPath = path.join(dir, "meta", "_journal.json")
 
-function fail(msg) {
-  console.error(`错误：${msg}`)
-  process.exit(1)
+  if (!fs.existsSync(journalPath)) {
+    return `缺少 ${journalPath}（迁移目录没 COPY 进来？）`
+  }
+
+  let journal
+  try {
+    journal = JSON.parse(fs.readFileSync(journalPath, "utf-8"))
+  } catch (e) {
+    return `${journalPath} 不是合法 JSON：${e.message}`
+  }
+
+  // JSON.parse 可以合法返回 null（文件内容就是 "null"），也可以返回数字/字符串
+  // 等。直接访问 journal.entries 会抛 TypeError，只留一长串原始 stack，
+  // 定位体验差。先判类型，再走可读的报错路径。
+  if (typeof journal !== "object" || journal === null) {
+    return `${journalPath} 不是对象（内容是 ${JSON.stringify(journal)}）`
+  }
+
+  if (!Array.isArray(journal.entries)) {
+    return "迁移 journal 缺少 entries 数组"
+  }
+
+  // 空 entries 也是「迁移目录不完整」：一条迁移都没有，启动时 migrator
+  // 同样找不到任何 .sql。这个项目永远有迁移（0000 起），空即异常。
+  if (journal.entries.length === 0) {
+    return "迁移 journal 的 entries 为空，一条迁移都没有"
+  }
+
+  // 每条 entry 必须有非空字符串 tag，否则下面的 path.join 会拿到 undefined
+  // 或在 null 上抛 TypeError。先校验，给出可读报错。
+  for (const [i, e] of journal.entries.entries()) {
+    if (typeof e !== "object" || e === null || typeof e.tag !== "string" || !e.tag) {
+      return `迁移 journal 的第 ${i + 1} 条 entry 缺少合法的 tag（${JSON.stringify(e)}）`
+    }
+  }
+
+  const missing = journal.entries
+    .filter((e) => !fs.existsSync(path.join(dir, `${e.tag}.sql`)))
+    .map((e) => e.tag)
+  if (missing.length > 0) {
+    return `缺失迁移 SQL: ${missing.join(", ")}`
+  }
+
+  return null
 }
 
-if (!fs.existsSync(journalPath)) {
-  fail(`缺少 ${journalPath}（迁移目录没 COPY 进来？）`)
+// 直接运行时才做断言（被 import 时只导出函数）。
+// 用 pathToFileURL + realpath 比较：Windows 上 import.meta.url 是
+// file:///C:/... 而 process.argv[1] 是 C:\...，直接拼字符串比较会不匹配。
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  const dir = process.argv[2] || "/app/drizzle"
+  const error = checkMigrationsDir(dir)
+  if (error) {
+    console.error(`错误：${error}`)
+    process.exit(1)
+  }
+  const journal = JSON.parse(
+    fs.readFileSync(path.join(dir, "meta", "_journal.json"), "utf-8"),
+  )
+  console.log(`迁移 SQL 完整: ${journal.entries.length} 条`)
 }
-
-let journal
-try {
-  journal = JSON.parse(fs.readFileSync(journalPath, "utf-8"))
-} catch (e) {
-  fail(`${journalPath} 不是合法 JSON：${e.message}`)
-}
-
-if (!Array.isArray(journal.entries)) {
-  fail("迁移 journal 缺少 entries 数组")
-}
-
-// 空 entries 也是「迁移目录不完整」：一条迁移都没有，启动时 migrator
-// 同样找不到任何 .sql。这个项目永远有迁移（0000 起），空即异常。
-if (journal.entries.length === 0) {
-  fail("迁移 journal 的 entries 为空，一条迁移都没有")
-}
-
-const missing = journal.entries
-  .filter((e) => !fs.existsSync(path.join(dir, `${e.tag}.sql`)))
-  .map((e) => e.tag)
-if (missing.length > 0) {
-  fail(`缺失迁移 SQL: ${missing.join(", ")}`)
-}
-
-console.log(`迁移 SQL 完整: ${journal.entries.length} 条`)
