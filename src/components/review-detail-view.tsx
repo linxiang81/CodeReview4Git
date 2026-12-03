@@ -4,6 +4,7 @@ import { projects, reviewRecords } from "@/db/schema"
 import { parseReportDetail, type ReportDetail } from "@/lib/report-detail"
 import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
 import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/lib/commit-log"
+import { resolveCommitLinkTarget, commitBrowseUrl } from "@/lib/commit-links"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
 import { countLines, existingLineStart } from "@/lib/code-block"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
@@ -35,6 +36,23 @@ function StatItem({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** 审核范围 ref：完整 SHA 且仓库有 web 入口时链接到平台 commit 页（新窗口）；否则纯文本 */
+function RefCell({ commitTarget, label, value }: {
+  commitTarget: ReturnType<typeof resolveCommitLinkTarget>
+  label?: string
+  value: string | null
+}) {
+  const href = commitBrowseUrl(commitTarget, value)
+  if (!href) {
+    return <span>{label ?? formatReviewBase(value)}</span>
+  }
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+      {label ?? value}
+    </a>
+  )
+}
+
 function CommitRow({ entry }: { entry: CommitEntry }) {
   return (
     <p className="flex items-baseline gap-2 text-sm">
@@ -59,8 +77,18 @@ export async function ReviewDetailView({
   commitPage?: boolean
   commitHref?: string
 }) {
-  const project = getDb().select({ name: projects.name }).from(projects)
-    .where(eq(projects.id, record.projectId)).get()
+  const project = getDb()
+    .select({
+      name: projects.name,
+      gitUrl: projects.gitUrl,
+      platform: projects.platform,
+      apiBaseUrl: projects.apiBaseUrl,
+    })
+    .from(projects)
+    .where(eq(projects.id, record.projectId))
+    .get()
+  // 推导 commit 浏览页链接：http(s) 仓库用 gitUrl，ssh 仓库用创建项目时填的平台地址；都不可用为 null
+  const commitTarget = project ? resolveCommitLinkTarget(project) : null
 
   let detail: ReportDetail | null = null
   if (record.reportPath) {
@@ -146,7 +174,16 @@ export async function ReviewDetailView({
               <TableRow>
                 <TableHead>范围</TableHead>
                 <TableCell className="font-mono text-xs">
-                  {record.commitSha ?? `${formatReviewBase(record.fromRef)} → ${record.toRef ?? "-"}`}
+                  {record.commitSha ? (
+                    <RefCell commitTarget={commitTarget} value={record.commitSha} />
+                  ) : (
+                    <>
+                      <RefCell commitTarget={commitTarget} value={record.fromRef} />
+                      {" → "}
+                      {/* toRef 原样展示（不走 formatReviewBase 的首推文案），仅 SHA 加链接 */}
+                      <RefCell commitTarget={commitTarget} value={record.toRef} label={record.toRef ?? "-"} />
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
               <TableRow>
