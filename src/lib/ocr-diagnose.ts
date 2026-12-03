@@ -42,7 +42,6 @@ export type OcrDiagnosis = {
 }
 
 type Attempt = {
-  outcome?: string
   error_class?: string
   failure_phase?: string
   status_code?: number
@@ -56,40 +55,43 @@ function asString(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null
 }
 
-/** 收集 retry_report 里所有 attempt。 */
-function collectAttempts(report: Record<string, unknown> | null): Attempt[] {
+/** 收集最终失败的请求中的失败尝试，兼容缺少 outcome 的旧报告。 */
+function collectFailedAttempts(report: Record<string, unknown> | null): Attempt[] {
   const requests = report?.requests
   if (!Array.isArray(requests)) return []
   const out: Attempt[] = []
   for (const req of requests) {
-    const attempts = asRecord(req)?.attempts
-    if (!Array.isArray(attempts)) continue
-    for (const a of attempts) {
+    const request = asRecord(req)
+    if (!request || (request.outcome !== undefined && request.outcome !== "failed")) continue
+    if (!Array.isArray(request.attempts)) continue
+    for (const a of request.attempts) {
       const rec = asRecord(a)
-      if (rec) out.push(rec as Attempt)
+      if (rec && (rec.outcome === undefined || rec.outcome === "error")) out.push(rec as Attempt)
     }
   }
   return out
 }
 
-/** 从 coverage.failed 里取粗粒度失败类别（provider / timeout / budget …）。 */
-function collectClassifications(output: Record<string, unknown>): string[] {
-  const failed = asRecord(asRecord(output.manifest)?.coverage)?.failed
-  if (!Array.isArray(failed)) return []
+/** 读取诊断和部分失败摘要共用的覆盖统计。 */
+export function readCoverageFailures(output: Record<string, unknown> | null) {
+  const coverage = asRecord(asRecord(output?.manifest)?.coverage)
+  const failed = Array.isArray(coverage?.failed) ? coverage.failed : []
   const kinds = new Set<string>()
+  let llmRequestTimedOut = false
   for (const item of failed) {
-    const cls = asString(asRecord(item)?.classification)
+    const failure = asRecord(item)
+    const cls = asString(failure?.classification)
     if (cls) kinds.add(cls)
+    // OCR v1.14.6 也将审核任务自身的 --timeout 归为 timeout，reason 用于区分两者。
+    if (cls === "timeout" && asString(failure?.reason)?.startsWith("LLM request timed out;")) {
+      llmRequestTimedOut = true
+    }
   }
-  return [...kinds]
-}
-
-/** 失败项数 / 选中项数，用于「7/7 个文件失败」这类描述。 */
-function failedCounts(output: Record<string, unknown>): { failed: number; selected: number } {
-  const coverage = asRecord(asRecord(output.manifest)?.coverage)
   return {
-    failed: Array.isArray(coverage?.failed) ? coverage.failed.length : 0,
+    failed: failed.length,
     selected: Array.isArray(coverage?.selected) ? coverage.selected.length : 0,
+    classifications: [...kinds],
+    llmRequestTimedOut,
   }
 }
 
@@ -120,22 +122,23 @@ const HTTP_CLASS_LABEL: Record<number, string> = {
  */
 export function diagnoseFromReport(output: Record<string, unknown> | null): OcrDiagnosis | null {
   if (!output) return null
-  const attempts = collectAttempts(asRecord(output.retry_report))
-  const classifications = collectClassifications(output)
-  const { failed, selected } = failedCounts(output)
+  const attempts = collectFailedAttempts(asRecord(output.retry_report))
+  const { classifications, failed, selected, llmRequestTimedOut } = readCoverageFailures(output)
   const scope = scopeSuffix(failed, selected)
 
-  // 优先看 HTTP 层失败：状态码最具体。
-  const httpAttempts = attempts.filter((a) => typeof a.status_code === "number")
-  if (httpAttempts.length > 0) {
-    const codes = [...new Set(httpAttempts.map((a) => a.status_code as number))]
+  // 2xx 也可能在读取响应时失败，这类诊断依据 error_class。
+  const codes = [...new Set(attempts.map((a) => a.status_code).filter(
+    (code): code is number => typeof code === "number" && code > 0 && (code < 200 || code >= 300),
+  ))]
+  if (codes.length > 0) {
     const codeList = codes.join("/")
 
     // 状态码语义优先于 error_class：404 是「接口不存在」，
     // 而 error_class 只是笼统的 "provider"。
-    if (codes.includes(401) || codes.includes(403)) {
+    const authCode = codes.find((code) => code === 401 || code === 403)
+    if (authCode !== undefined) {
       return {
-        message: `LLM 认证失败：${HTTP_CLASS_LABEL[codes[0]] ?? `HTTP ${codeList}`}，请检查 LLM 配置的 API Key 与地址${scope}`,
+        message: `LLM 认证失败：${HTTP_CLASS_LABEL[authCode]}，请检查 LLM 配置的 API Key 与地址${scope}`,
         llmFailure: true,
       }
     }
@@ -151,17 +154,17 @@ export function diagnoseFromReport(output: Record<string, unknown> | null): OcrD
         llmFailure: true,
       }
     }
-    if (codes.some((c) => c >= 500)) {
-      const first = codes.find((c) => c >= 500) as number
+    const serverCode = codes.find((code) => code >= 500)
+    if (serverCode !== undefined) {
       return {
-        message: `LLM 服务端错误：${HTTP_CLASS_LABEL[first] ?? `HTTP ${codeList}`}${scope}`,
+        message: `LLM 服务端错误：${HTTP_CLASS_LABEL[serverCode] ?? `HTTP ${serverCode}`}${scope}`,
         llmFailure: true,
       }
     }
-    if (codes.some((c) => c >= 400)) {
-      const first = codes.find((c) => c >= 400) as number
+    const clientCode = codes.find((code) => code >= 400)
+    if (clientCode !== undefined) {
       return {
-        message: `LLM 请求被拒绝：${HTTP_CLASS_LABEL[first] ?? `HTTP ${codeList}`}${scope}`,
+        message: `LLM 请求被拒绝：${HTTP_CLASS_LABEL[clientCode] ?? `HTTP ${clientCode}`}${scope}`,
         llmFailure: true,
       }
     }
@@ -201,26 +204,32 @@ export function diagnoseFromReport(output: Record<string, unknown> | null): OcrD
     }
   }
 
-  const timeout = attempts.find((a) => a.error_class === "timeout")
-  if (timeout) {
+  if (llmRequestTimedOut || attempts.some((a) => a.error_class === "timeout")) {
     return {
       message: `LLM 请求超时（timeout）${scope}`,
       llmFailure: true,
     }
   }
 
-  // budget 类：LLM 正常响应，但工具轮次用尽 → 不是 LLM 失效，不该触发 LLM 告警。
-  if (classifications.includes("budget")) {
-    return {
-      message: `审核未完成：工具调用轮次用尽（budget）${scope}`,
-      llmFailure: false,
-    }
-  }
-
+  // 多个文件可能因不同原因失败，优先诊断需要系统告警的 LLM 故障。
   if (classifications.includes("configuration")) {
     return {
       message: `审核未完成：LLM 配置问题（configuration）${scope}`,
       llmFailure: true,
+    }
+  }
+
+  if (classifications.includes("provider")) {
+    return {
+      message: `LLM 供应商请求失败（provider）${scope}`,
+      llmFailure: true,
+    }
+  }
+
+  if (classifications.includes("budget")) {
+    return {
+      message: `审核未完成：工具调用轮次用尽（budget）${scope}`,
+      llmFailure: false,
     }
   }
 
@@ -238,13 +247,6 @@ export function diagnoseFromReport(output: Record<string, unknown> | null): OcrD
     }
   }
 
-  if (classifications.includes("provider")) {
-    return {
-      message: `LLM 供应商请求失败（provider）${scope}`,
-      llmFailure: true,
-    }
-  }
-
   // 有分类但都不认识
   if (classifications.length > 0) {
     return {
@@ -253,7 +255,12 @@ export function diagnoseFromReport(output: Record<string, unknown> | null): OcrD
     }
   }
 
-  // 报告 JSON 里没有失败信息（异常形态），让调用方退回 stderr。
+  const reportMessage = asString(output.message)?.trim()
+  const terminal = asRecord(output.manifest)?.terminal_state
+  if (reportMessage && (output.status === "failed" || terminal === "failed")) {
+    return { message: reportMessage.slice(0, 300), llmFailure: false }
+  }
+
   return null
 }
 
@@ -273,7 +280,7 @@ export function diagnoseFromOutputText(text: string, exitCode: number | null): O
   const lines = text
     .split("\n")
     .map((l) => l.trim())
-    .filter(Boolean)
+    .filter((line) => line && !line.startsWith("[ocr] Results written to "))
   // OCR 的致命错误行以 "Error:" 开头；没有则取最后一行非空行。
   const errorLine = lines.find((l) => /^Error:/.test(l))
   const picked = errorLine ?? lines[lines.length - 1] ?? "无输出"

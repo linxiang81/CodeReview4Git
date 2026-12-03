@@ -209,6 +209,69 @@ describe("diagnoseFromReport", () => {
     expect(d.message).toContain("404")
   })
 
+  it("ignores recovered requests and successful attempts when diagnosing an HTTP failure", () => {
+    const report = {
+      retry_report: {
+        requests: [
+          {
+            outcome: "recovered",
+            attempts: [{ outcome: "error", status_code: 429 }, { outcome: "success", status_code: 200 }],
+          },
+          { attempts: [{ outcome: "success", status_code: 200 }, { status_code: 404 }] },
+        ],
+      },
+    }
+    expect(diagnoseFromReport(report)).toMatchObject({ message: expect.stringContaining("404"), llmFailure: true })
+  })
+
+  it("uses the authentication status even when another request failed first", () => {
+    const report = {
+      retry_report: { requests: [{ attempts: [{ status_code: 404 }] }, { attempts: [{ status_code: 401 }] }] },
+    }
+    expect(diagnoseFromReport(report)).toMatchObject({ message: expect.stringContaining("HTTP 401"), llmFailure: true })
+  })
+
+  it.each(["provider", "configuration"])("prioritizes %s over budget exhaustion", (classification) => {
+    const report = { manifest: { coverage: { failed: [{ classification: "budget" }, { classification }] } } }
+    expect(diagnoseFromReport(report)).toMatchObject({ message: expect.stringContaining(classification), llmFailure: true })
+  })
+
+  it("alerts on LLM request timeouts reported by either attempts or coverage", () => {
+    const fromAttempt = {
+      retry_report: {
+        requests: [{ outcome: "failed", attempts: [{ outcome: "error", status_code: 200, error_class: "timeout" }] }],
+      },
+    }
+    const fromCoverage = {
+      manifest: {
+        coverage: { failed: [{
+          classification: "timeout",
+          reason: "LLM request timed out; configure OCR_LLM_TIMEOUT or provider timeout_sec",
+        }] },
+      },
+    }
+    for (const report of [fromAttempt, fromCoverage]) {
+      expect(diagnoseFromReport(report)).toEqual({ message: "LLM 请求超时（timeout）", llmFailure: true })
+    }
+  })
+
+  it("does not alert when the review task reaches its own deadline", () => {
+    const report = {
+      manifest: {
+        coverage: { failed: [{ classification: "timeout", reason: "file review exhausted its task deadline (--timeout)" }] },
+      },
+      retry_report: { requests: [{ outcome: "cancelled", attempts: [{ outcome: "error", error_class: "timeout" }] }] },
+    }
+    expect(diagnoseFromReport(report)).toMatchObject({ message: expect.stringContaining("审核超时"), llmFailure: false })
+  })
+
+  it("uses a failed report's message if there are no structured diagnostics", () => {
+    const message = "Review failed: 0 finding(s); 7 of 7 selected item(s) failed."
+    expect(diagnoseFromReport({ status: "failed", message })).toEqual({ message, llmFailure: false })
+    expect(diagnoseFromReport({ manifest: { terminal_state: "failed" }, message })).toEqual({ message, llmFailure: false })
+    expect(diagnoseFromReport({ status: "completed", message: "Review complete" })).toBeNull()
+  })
+
   it("tolerates malformed structures", () => {
     expect(diagnoseFromReport({ retry_report: "not-an-object" })).toBeNull()
     expect(diagnoseFromReport({ retry_report: { requests: "not-an-array" } })).toBeNull()
@@ -281,5 +344,6 @@ describe("diagnoseFromOutputText", () => {
   it("handles empty output", () => {
     const d = diagnoseFromOutputText("", 1)
     expect(d.message).toContain("无输出")
+    expect(diagnoseFromOutputText("[ocr] Results written to x.json", 1)).toEqual(d)
   })
 })

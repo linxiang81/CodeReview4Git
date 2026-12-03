@@ -16,7 +16,7 @@ import { pathToRepoDir } from "@/lib/slug"
 import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
-import { diagnoseFromReport, diagnoseFromOutputText } from "@/lib/ocr-diagnose"
+import { diagnoseFromReport, diagnoseFromOutputText, readCoverageFailures } from "@/lib/ocr-diagnose"
 
 type RepoLock = {
   queue: Promise<void>
@@ -448,8 +448,8 @@ async function runReview(
     return
   }
 
-  // 失败分类：优先读报告 JSON 的结构化失败信息（retry_report / manifest.coverage），
-  // 缺失时才退回 stderr 文本。
+  // 失败分类：优先读报告 JSON（retry_report / manifest.coverage / message），
+  // 报告没有可用信息时才看进程输出。
   //
   // 为什么不再从 stderr "猜"：OCR 把成功提示 "[ocr] Results written to ..."
   // 打在 stderr 第一行，真因（Error: ...）在最后一行、或根本不在 stderr 里
@@ -537,21 +537,10 @@ export function isUsableOcrReport(
 
 /** 从 OCR 报告里提取"部分失败"的摘要，供页面与通知展示 */
 export function summarizePartialFailure(output: Record<string, unknown> | null): string | null {
-  if (!output) return null
-  const manifest = output.manifest as Record<string, unknown> | undefined
-  if (!manifest) return null
-  const coverage = manifest.coverage as Record<string, unknown> | undefined
-  if (!coverage) return null
-  const failed = Array.isArray(coverage.failed) ? (coverage.failed as unknown[]) : []
-  const selected = Array.isArray(coverage.selected) ? coverage.selected.length : 0
-  if (failed.length === 0) return null
-  const kinds = new Set<string>()
-  for (const item of failed) {
-    const cls = (item as Record<string, unknown> | undefined)?.classification
-    if (typeof cls === "string" && cls) kinds.add(cls)
-  }
-  const detail = kinds.size > 0 ? `（${[...kinds].join(", ")}）` : ""
-  return `部分文件审核失败：${failed.length}/${selected}${detail}`
+  const { failed, selected, classifications } = readCoverageFailures(output)
+  if (failed === 0) return null
+  const detail = classifications.length > 0 ? `（${classifications.join(", ")}）` : ""
+  return `部分文件审核失败：${failed}/${selected}${detail}`
 }
 
 function captureSessionUuid(
