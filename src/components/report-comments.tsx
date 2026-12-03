@@ -3,6 +3,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react"
 import { Minus, Plus } from "lucide-react"
 import type { ReportComment } from "@/lib/report-detail"
+import { splitCodeLines } from "@/lib/code-block"
 import {
   CATEGORY_ICON,
   CATEGORY_LABEL,
@@ -124,7 +125,7 @@ function CodeBlock({
         dangerouslySetInnerHTML={html ? { __html: html } : undefined}
       >
         {!html && code != null ? (
-          <pre tabIndex={0}><code>{code.split("\n").map((line, index) => (
+          <pre tabIndex={0}><code>{splitCodeLines(code).map((line, index) => (
             <Fragment key={index}>
               {index > 0 && "\n"}<span className="line">{line}</span>
             </Fragment>
@@ -172,14 +173,12 @@ function CommentCategoryTag({ value }: { value: string }) {
   )
 }
 
-function CommentItem({ comment, index, plainCode }: {
+function CommentItem({ comment, index }: {
   comment: RenderedComment
   index: number
-  plainCode: boolean
 }) {
   const c = comment
-  const existingCode = plainCode ? c.existingCode : null
-  const suggestionCode = plainCode ? c.suggestionCode : null
+  const { existingCode, suggestionCode } = c
   const line =
     c.startLine != null
       ? c.endLine != null && c.endLine !== c.startLine
@@ -201,9 +200,9 @@ function CommentItem({ comment, index, plainCode }: {
         <span className="font-mono text-xs break-all text-muted-foreground">{line}</span>
       </div>
       <p className="text-sm break-words whitespace-pre-wrap">{c.content}</p>
-      {(c.existingHtml || c.suggestionHtml || existingCode || suggestionCode) && (
+      {(existingCode || suggestionCode) && (
         <div className="space-y-2">
-          {(c.existingHtml || existingCode) && (
+          {existingCode && (
             <CodeBlock
               code={existingCode}
               html={c.existingHtml}
@@ -214,7 +213,7 @@ function CommentItem({ comment, index, plainCode }: {
               lineStart={c.existingLineStart}
             />
           )}
-          {(c.suggestionHtml || suggestionCode) && (
+          {suggestionCode && (
             <CodeBlock
               code={suggestionCode}
               html={c.suggestionHtml}
@@ -270,12 +269,10 @@ function FilterRow({
 /** 报告评论列表：severity/category 客户端筛选，代码块由服务端预高亮 */
 export function ReportComments({
   groups,
-  plainCode = false,
   severityCounts,
   categoryCounts,
 }: {
   groups: RenderedGroup[]
-  plainCode?: boolean
   severityCounts: Record<string, number>
   categoryCounts: Record<string, number>
 }) {
@@ -362,7 +359,7 @@ export function ReportComments({
                 <ul className="space-y-3 pl-1 sm:pl-3">
                   {g.comments.map((c, i) => {
                     nextIndex += 1
-                    return <CommentItem key={i} comment={c} index={nextIndex} plainCode={plainCode} />
+                    return <CommentItem key={i} comment={c} index={nextIndex} />
                   })}
                 </ul>
               </div>

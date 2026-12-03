@@ -1,11 +1,18 @@
 import { describe, it, expect } from "vitest"
-import { countLines, existingLineStart } from "./code-block"
+import { countLines, existingLineStart, splitCodeLines } from "./code-block"
 
 describe("countLines", () => {
   it("counts lines", () => {
     expect(countLines("a\nb\nc")).toBe(3)
     expect(countLines("only")).toBe(1)
     expect(countLines("a\n")).toBe(2)
+  })
+
+  it("renders and counts mixed line endings, preserving the final empty line", () => {
+    const code = "a\r\nb\rc\n"
+    expect(splitCodeLines(code)).toEqual(["a", "b", "c", ""])
+    expect(countLines(code)).toBe(4)
+    expect(existingLineStart(code, 5, 8)).toBe(5)
   })
 })
 

@@ -75,7 +75,7 @@ export async function ReviewDetailView({
   let groups: RenderedGroup[] = []
   if (hasReport && detail) {
     const highlight = !commitPage && detail.comments.some((c) => c.existingCode || c.suggestionCode)
-      ? (await import("@/components/shiki-code")).highlight
+      ? await import("@/components/shiki-code").then((module) => module.highlight, () => null)
       : null
     groups = await Promise.all(
       detail.groups.map(async (g) => ({
@@ -262,7 +262,6 @@ export async function ReviewDetailView({
               ) : (
                 <ReportComments
                   groups={groups}
-                  plainCode={commitPage}
                   severityCounts={severityCounts ?? {}}
                   categoryCounts={categoryCounts ?? {}}
                 />

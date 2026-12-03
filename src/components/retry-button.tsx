@@ -4,7 +4,13 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 
-export function RetryButton({ recordId, refreshOnSuccess }: { recordId: number; refreshOnSuccess?: boolean }) {
+export function RetryButton({
+  recordId,
+  refreshOnSuccess,
+}: {
+  recordId: number
+  refreshOnSuccess?: boolean
+}) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
 
@@ -20,6 +26,8 @@ export function RetryButton({ recordId, refreshOnSuccess }: { recordId: number; 
           if (!res.ok) alert(data.error ?? "重试失败")
           else if (refreshOnSuccess) router.refresh()
           else router.push(`/reviews/${data.recordId}`)
+        } catch {
+          alert("重试失败")
         } finally {
           setLoading(false)
         }

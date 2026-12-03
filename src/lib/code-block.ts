@@ -1,6 +1,10 @@
-/** 代码行数（末尾换行不额外计行，与 shiki 渲染的行数一致） */
+export function splitCodeLines(code: string): string[] {
+  return code.split(/\r\n|\r|\n/)
+}
+
+/** 保留末尾换行产生的空行，与 Shiki 渲染一致。 */
 export function countLines(code: string): number {
-  return code.split("\n").length
+  return splitCodeLines(code).length
 }
 
 /**

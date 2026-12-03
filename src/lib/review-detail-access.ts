@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
 import { redirect } from "next/navigation"
 import { getDb } from "@/db"
 import { reviewRecords } from "@/db/schema"
@@ -18,18 +19,21 @@ export function isFullCommitSha(value: string | null): value is string {
 }
 
 // Push retries store a SHA in to_ref. Branch-comparison retries store a branch name there.
+const original = alias(reviewRecords, "original")
 const hasPushTarget = sql`case ${reviewRecords.triggerType}
   when 'push' then 1
   when 'retry' then exists (
-    with recursive source(id, trigger_type, retry_of_id) as (
-      select r.id, r.trigger_type, r.retry_of_id from review_records r
-      where r.id = ${reviewRecords.retryOfId} and r.id < ${reviewRecords.id}
+    with recursive source(id, kind, parent_id) as (
+      select ${original.id}, ${original.triggerType}, ${original.retryOfId}
+      from ${reviewRecords} as ${original}
+      where ${original.id} = ${reviewRecords.retryOfId} and ${original.id} < ${reviewRecords.id}
       union all
-      select r.id, r.trigger_type, r.retry_of_id from review_records r
-      join source on r.id = source.retry_of_id and r.id < source.id
-      where source.trigger_type = 'retry'
+      select ${original.id}, ${original.triggerType}, ${original.retryOfId}
+      from ${reviewRecords} as ${original}
+      join source on ${original.id} = source.parent_id and ${original.id} < source.id
+      where source.kind = 'retry'
     )
-    select 1 from source where trigger_type = 'push'
+    select 1 from source where kind = 'push'
   )
   else 0
 end`
