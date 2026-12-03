@@ -16,6 +16,7 @@ import { pathToRepoDir } from "@/lib/slug"
 import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
+import { diagnoseFromReport, diagnoseFromOutputText } from "@/lib/ocr-diagnose"
 
 type RepoLock = {
   queue: Promise<void>
@@ -447,11 +448,19 @@ async function runReview(
     return
   }
 
-  // 失败分类
-  const combined = `${result.stderr}\n${result.stdout}\n${JSON.stringify(outputJson ?? {})}`
-  const failure = classifyFailure(combined, result.code)
+  // 失败分类：优先读报告 JSON 的结构化失败信息（retry_report / manifest.coverage），
+  // 缺失时才退回 stderr 文本。
+  //
+  // 为什么不再从 stderr "猜"：OCR 把成功提示 "[ocr] Results written to ..."
+  // 打在 stderr 第一行，真因（Error: ...）在最后一行、或根本不在 stderr 里
+  // （在报告 JSON 的 retry_report 里）。旧实现取第一行 → 把成功提示当失败原因，
+  // 用户看到的是「审核失败（退出码 1）: [ocr] Results written to .../105.json」。
+  const combined = `${result.stderr}\n${result.stdout}`
+  const diagnosis =
+    diagnoseFromReport(outputJson) ?? diagnoseFromOutputText(combined, result.code)
+  const failure = diagnosis.message
   markFailed(recordId, failure)
-  if (failure.startsWith("LLM")) {
+  if (diagnosis.llmFailure) {
     // LLM 失效：系统级渠道兜底告警
     try {
       const { sendSystemNotification } = await import("@/lib/notify")
@@ -614,27 +623,4 @@ function spawnOcr(args: string[], timeoutMin: number): Promise<OcrResult> {
   })
 }
 
-export function classifyFailure(combined: string, exitCode: number | null): string {
-  const text = combined.toLowerCase()
-  if (/(401|403|unauthorized|forbidden|invalid api key|incorrect api key|authentication)/.test(text)) {
-    return `LLM 认证失败（退出码 ${exitCode}），请检查 LLM 配置`
-  }
-  if (/(rate.?limit|429|quota)/.test(text)) {
-    return `LLM 限流/配额不足（退出码 ${exitCode}）`
-  }
-  if (/(econnrefused|enotfound|etimedout|connection error|fetch failed|getaddrinfo)/.test(text)) {
-    return `LLM 连接失败（退出码 ${exitCode}），请检查 LLM 地址与网络`
-  }
-  if (/(max.?tokens|token limit|context length)/.test(text)) {
-    return `超出 LLM token 上限（退出码 ${exitCode}）`
-  }
-  if (/(not a git repository|fatal:)/.test(text)) {
-    return `git/仓库错误（退出码 ${exitCode}）: ${firstLine(combined)}`
-  }
-  return `审核失败（退出码 ${exitCode}）: ${firstLine(combined)}`
-}
 
-function firstLine(text: string): string {
-  const line = text.split("\n").map((l) => l.trim()).filter(Boolean)[0]
-  return (line ?? "无输出").slice(0, 200)
-}

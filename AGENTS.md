@@ -119,6 +119,11 @@ docs/p0-findings.md   # 环境实测结论
 - **改 `schema.ts` 必须跑 `npx drizzle-kit generate`**：否则迁移"成功"了但新列不存在，代码运行期才 500（漂移校验会拦下，但别依赖它兜底）。drizzle-kit 在"同批既有新增表又有删除表"时会弹交互式改名确认（无 TTY 直接失败），拆成两次 generate 即可
 - **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
 - **OCR 退出码不能当成功依据**：OCR v1.14.6 起，partial（部分文件因超时/供应商错误失败）也以**非 0** 退出（v1.12.10 只在"全部失败"时非 0），但报告已完整落盘。worker 按 `manifest.terminal_state` 判可用性（`isUsableOcrReport`），partial 记 success 并把失败详情写进 `errorMessage`；**不要改回 `result.code === 0`**，否则部分超时会丢掉已生成的评论（报告页要求 `status === "success"` 才渲染）
+- **失败原因从报告 JSON 取，不从 stderr 猜**：`src/lib/ocr-diagnose.ts` 的 `diagnoseFromReport()` 读 `retry_report.requests[].attempts[]`（`error_class` + `status_code`）与 `manifest.coverage.failed[].classification`；报告 JSON 缺失（OCR 启动期失败）才退回 `diagnoseFromOutputText()`。
+  - **别再用"取 stderr 第一行"**：OCR 把成功提示 `[ocr] Results written to ...` 打在 stderr **第一行**，真因（`Error: ...`）在最后一行或根本不在 stderr 里。旧实现取第一行 → 用户看到「审核失败（退出码 1）: [ocr] Results written to .../105.json」（线上 #105/#66 的真实故障）。`diagnoseFromOutputText` 取 `Error:` 行 / 最后一行。
+  - **别对整段文本做裸数字匹配**：旧 `classifyFailure` 把报告 JSON 的 sha256 十六进制也纳入匹配 → 哈希里偶然出现 `429` 就误报「限流」。现在只在选中的那一行上匹配，且 401/429 要求带 `http` 上下文。
+  - **各失败形态的报告 JSON**（实测，OCR v1.14.6）：provider HTTP 4xx/5xx → `attempts[].status_code`；连接失败 → `attempts[].error_class="network"` + `failure_phase="transport"`；工具轮次耗尽 → `coverage.failed[].classification="budget"`（**无** `retry_report`）；provider 未配置 / 无效 commit ref → **无报告 JSON**（stderr 是启动期错误，信息完整）。
+  - **LLM 失效告警判据用结构化字段**（`OcrDiagnosis.llmFailure`），不要再用 `failure.startsWith("LLM")`：#105 网关 404 持续 11 秒、7/7 文件全失败，却因文案不以 "LLM" 开头而没发系统告警。`budget` 类（LLM 正常响应、工具轮次用尽）**不算** LLM 失效。
 - **`--timeout` 是每个子任务组的预算**，实际值 = 传入值 × effort 的 review rounds（medium=2），所以站点传 120 = 每组 240 分钟；app 层另有一道 `timeoutMin + 5` 分钟的硬杀（`taskkill /T /F`），硬杀后 OCR 的原子写不提交，报告会缺失并残留 `.ocr-out-*` 临时文件
 - **通知配置（notification_configs）**：可复用的钉钉/飞书机器人，一条 = 一个平台；`webhook_url_enc` 与 `secret_enc` 都加密存储且**不回显**（编辑时留空 = 保持不变，列表只给 host + 尾 6 位脱敏预览）。使用处是多选：`project_notify_configs`（项目 ↔ 配置）与 `system_notify_configs`（scope=`report`/`alert` ↔ 配置），**全不选 = 不通知**。停用（`enabled=0`）的配置仍要显示在选择列表里（标注「已停用」），只是发送时跳过——**不静默清空绑定**
 
