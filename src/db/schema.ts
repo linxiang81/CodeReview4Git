@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { sqliteTable, text, integer, index, primaryKey } from "drizzle-orm/sqlite-core"
 
 export const users = sqliteTable("users", {
@@ -83,7 +84,10 @@ export const reviewRecords = sqliteTable("review_records", {
   startedAt: text("started_at"),
   finishedAt: text("finished_at"),
   createdAt: text("created_at").notNull(),
-})
+}, (table) => [
+  index("review_records_to_ref_idx").on(sql`${table.toRef} collate nocase`),
+  index("review_records_commit_sha_idx").on(sql`${table.commitSha} collate nocase`),
+])
 
 export const pushEvents = sqliteTable(
   "push_events",

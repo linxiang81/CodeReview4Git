@@ -118,7 +118,7 @@
   color: var(--shiki-dark);
 }
 /* 代码内边距 + 长行折行（不横向滚动，保证行号列始终可见） */
-.report-code .shiki {
+.report-code pre {
   padding: 0.625rem 0.75rem;
   font-size: 12px;
   line-height: 1.6;
@@ -126,10 +126,10 @@
   overflow-wrap: anywhere;
 }
 /* 行号：仅 has-lines 变体生成；起点由 --ln-start 给出（真实文件行号） */
-.report-code.has-lines .shiki code {
+.report-code.has-lines pre code {
   counter-reset: line var(--ln-start, 0);
 }
-.report-code.has-lines .shiki .line::before {
+.report-code.has-lines pre .line::before {
   counter-increment: line;
   content: counter(line);
   display: inline-block;

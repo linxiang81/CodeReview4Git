@@ -1,0 +1,2 @@
+CREATE INDEX `review_records_to_ref_idx` ON `review_records` ("to_ref" collate nocase);--> statement-breakpoint
+CREATE INDEX `review_records_commit_sha_idx` ON `review_records` ("commit_sha" collate nocase);

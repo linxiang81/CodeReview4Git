@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type CSSProperties } from "react"
+import { Fragment, useMemo, useState, type CSSProperties } from "react"
 import { Minus, Plus } from "lucide-react"
 import type { ReportComment } from "@/lib/report-detail"
 import {
@@ -68,6 +68,7 @@ function lineRangeHint(startLine: number | null, endLine: number | null): string
 }
 
 function CodeBlock({
+  code,
   html,
   lines,
   tone,
@@ -75,7 +76,8 @@ function CodeBlock({
   hint,
   lineStart,
 }: {
-  html: string
+  code: string | null
+  html: string | null
   lines: number | null
   tone: Tone
   label: string
@@ -119,8 +121,16 @@ function CodeBlock({
         style={
           lineStart != null ? ({ "--ln-start": lineStart - 1 } as CSSProperties) : undefined
         }
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+        dangerouslySetInnerHTML={html ? { __html: html } : undefined}
+      >
+        {!html && code != null ? (
+          <pre tabIndex={0}><code>{code.split("\n").map((line, index) => (
+            <Fragment key={index}>
+              {index > 0 && "\n"}<span className="line">{line}</span>
+            </Fragment>
+          ))}</code></pre>
+        ) : undefined}
+      </div>
     </div>
   )
 }
@@ -162,8 +172,14 @@ function CommentCategoryTag({ value }: { value: string }) {
   )
 }
 
-function CommentItem({ comment, index }: { comment: RenderedComment; index: number }) {
+function CommentItem({ comment, index, plainCode }: {
+  comment: RenderedComment
+  index: number
+  plainCode: boolean
+}) {
   const c = comment
+  const existingCode = plainCode ? c.existingCode : null
+  const suggestionCode = plainCode ? c.suggestionCode : null
   const line =
     c.startLine != null
       ? c.endLine != null && c.endLine !== c.startLine
@@ -185,10 +201,11 @@ function CommentItem({ comment, index }: { comment: RenderedComment; index: numb
         <span className="font-mono text-xs break-all text-muted-foreground">{line}</span>
       </div>
       <p className="text-sm break-words whitespace-pre-wrap">{c.content}</p>
-      {(c.existingHtml || c.suggestionHtml) && (
+      {(c.existingHtml || c.suggestionHtml || existingCode || suggestionCode) && (
         <div className="space-y-2">
-          {c.existingHtml && (
+          {(c.existingHtml || existingCode) && (
             <CodeBlock
+              code={existingCode}
               html={c.existingHtml}
               lines={c.existingLines}
               tone="existing"
@@ -197,8 +214,9 @@ function CommentItem({ comment, index }: { comment: RenderedComment; index: numb
               lineStart={c.existingLineStart}
             />
           )}
-          {c.suggestionHtml && (
+          {(c.suggestionHtml || suggestionCode) && (
             <CodeBlock
+              code={suggestionCode}
               html={c.suggestionHtml}
               lines={c.suggestionLines}
               tone="suggested"
@@ -252,10 +270,12 @@ function FilterRow({
 /** 报告评论列表：severity/category 客户端筛选，代码块由服务端预高亮 */
 export function ReportComments({
   groups,
+  plainCode = false,
   severityCounts,
   categoryCounts,
 }: {
   groups: RenderedGroup[]
+  plainCode?: boolean
   severityCounts: Record<string, number>
   categoryCounts: Record<string, number>
 }) {
@@ -342,7 +362,7 @@ export function ReportComments({
                 <ul className="space-y-3 pl-1 sm:pl-3">
                   {g.comments.map((c, i) => {
                     nextIndex += 1
-                    return <CommentItem key={i} comment={c} index={nextIndex} />
+                    return <CommentItem key={i} comment={c} index={nextIndex} plainCode={plainCode} />
                   })}
                 </ul>
               </div>

@@ -4,7 +4,7 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 
-export function RetryButton({ recordId }: { recordId: number }) {
+export function RetryButton({ recordId, refreshOnSuccess }: { recordId: number; refreshOnSuccess?: boolean }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
 
@@ -17,8 +17,9 @@ export function RetryButton({ recordId }: { recordId: number }) {
         try {
           const res = await fetch(`/api/reviews/${recordId}`, { method: "POST" })
           const data = await res.json()
-          if (res.ok) router.push(`/reviews/${data.recordId}`)
-          else alert(data.error ?? "重试失败")
+          if (!res.ok) alert(data.error ?? "重试失败")
+          else if (refreshOnSuccess) router.refresh()
+          else router.push(`/reviews/${data.recordId}`)
         } finally {
           setLoading(false)
         }

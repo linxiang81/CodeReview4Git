@@ -75,6 +75,18 @@ npm start          # 通过自定义 Node server 启动（默认端口 37031，P
   DELIVER_TIMEOUT = 30
   ```
 
+### 按提交查看审核记录
+
+推送后可在浏览器或自动化客户端访问 `/reviews/commit/{commit-id}`。使用推送目标分支末端的完整提交 SHA，例如：
+
+```bash
+curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
+```
+
+页面直接展示该 SHA 对应的最新审核记录（按记录 ID），包含排队中、审核中、失败和跳过等状态，同时支持手动提交审核的完整 SHA。Webhook 尚未登记时会返回 HTTP 404，客户端可按需限时轮询同一个地址。已登记的状态可从页面标题读取。
+
+匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录。原审核详情页上的「按提交查看」链接也可打开此地址。
+
 ## 安全说明
 
 - 项目凭据（HTTPS 密码/token、SSH 私钥、LLM API Key、加签密钥）使用 AES-256-GCM 加密存储，主密钥在服务端 `.env`

@@ -64,6 +64,13 @@
       "when": 1793946620628,
       "tag": "0008_add_notify_config_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796282341822,
+      "tag": "0009_add_review_commit_indexes",
+      "breakpoints": true
     }
   ]
 }
