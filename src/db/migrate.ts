@@ -362,6 +362,34 @@ function assertMigrationsTableSchema(): void {
  * 本项目的部署形态是单实例（容器 / 裸机各一份 SQLite），
  * 扩容到多副本共享同一数据卷前需要重新评估。
  */
+/**
+ * 把迁移期的「哨兵报错」翻译成可读提示。
+ *
+ * 0011_git_connections.sql 里有一条守卫语句：
+ * 若存在「未归档、但没有 HTTPS 凭据」的项目（SSH 项目或异常数据），
+ * 它会插入一行 password_enc=NULL 的哨兵来触发 NOT NULL 约束失败，
+ * 从而中止整次迁移（drizzle 把所有迁移放在同一事务里，报错即整体回滚）。
+ *
+ * 原始报错是 'NOT NULL constraint failed: git_connections.password_enc'，
+ * 完全看不出真实原因。这里翻译成能照着做事的提示。
+ */
+function translateMigrationError(e: unknown): unknown {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (!/NOT NULL constraint failed: git_connections\.password_enc/.test(msg)) return e
+  return new Error(
+    "Git 连接迁移中止：数据库里存在「未归档、但没有 HTTPS 凭据」的项目。\n" +
+      "这些项目的凭据无法迁移到 Git 连接表，且原来的凭据列会被删除——属于不可逆的数据丢失，故已中止迁移并回滚。\n" +
+      "处理办法（二选一）：\n" +
+      "  A. 把这些项目改成 HTTPS 认证（编辑项目后重新添加），或直接删除它们；\n" +
+      "  B. 若它们已无用途，直接在数据库里执行：\n" +
+      "     UPDATE projects SET deleted_at = datetime('now') \n" +
+      "     WHERE deleted_at IS NULL AND password_enc IS NULL;\n" +
+      "处理完再重启服务，迁移会自动重试。\n" +
+      "排查用查询：SELECT id, name, git_url FROM projects \n" +
+      "  WHERE deleted_at IS NULL AND password_enc IS NULL;",
+  )
+}
+
 export function runMigrations(): void {
   const folder = resolveMigrationsFolder()
   // 先校验 journal 结构，再交给 drizzle：drizzle 自己不校验，
@@ -371,7 +399,11 @@ export function runMigrations(): void {
   assertMigrationsTableSchema()
 
   const db = getDb()
-  migrate(db, { migrationsFolder: folder })
+  try {
+    migrate(db, { migrationsFolder: folder })
+  } catch (e) {
+    throw translateMigrationError(e)
+  }
 
   const applied = readAppliedMigrations()
   const states = classifyMigrations(folder, applied, journal)

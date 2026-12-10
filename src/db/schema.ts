@@ -30,15 +30,45 @@ export const llmConfigs = sqliteTable("llm_configs", {
   createdAt: text("created_at").notNull(),
 })
 
+/**
+ * 可复用的 Git 连接（一条 = 一个平台实例 + 一套 HTTPS 凭据）。
+ *
+ * 凭据只存在这一张表里；projects 侧只保留 git_connection_id 引用，
+ * 以及 platform / api_base_url 两份**只读副本**（S2 冗余）：
+ * webhook 验签、commit 浏览页链接这些路径读的是项目自己的副本，
+ * 连接被删 / 被改都不会让历史数据错位。
+ */
+export const gitConnections = sqliteTable("git_connections", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().unique(),
+  platform: text("platform", { enum: ["gitea", "gitlab", "github"] }).notNull(),
+  apiBaseUrl: text("api_base_url").notNull(),
+  usernameEnc: text("username_enc"),
+  passwordEnc: text("password_enc").notNull(),
+  /** false = 拒跑新审核任务（软下线）；停用的连接仍出现在项目下拉里 */
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+})
+
 export const projects = sqliteTable("projects", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   gitUrl: text("git_url").notNull(),
-  authType: text("auth_type", { enum: ["https", "ssh"] }).notNull().default("https"),
-  usernameEnc: text("username_enc"),
-  passwordEnc: text("password_enc"),
-  sshKeyEnc: text("ssh_key_enc"),
+  /**
+   * 引用的 Git 连接。NULL = 未绑定连接（归档项目，或历史数据异常）。
+   * 删除连接时置 NULL（ON DELETE SET NULL），归档项目因此不受影响。
+   */
+  gitConnectionId: integer("git_connection_id").references(() => gitConnections.id, {
+    onDelete: "set null",
+  }),
+  /**
+   * 连接平台 / API 地址的只读副本，建项目时从连接复制一次。
+   *
+   * 副本的意义：它记录的是**该项目的 webhook 实际注册在哪个地址**——
+   * 注销 webhook 必须打到当初注册的那个地址，所以副本优先于连接的地址。
+   * 连接被改 / 被删都不影响它（历史照常可用）。
+   */
   platform: text("platform", { enum: ["gitea", "gitlab", "github"] }).notNull().default("gitea"),
   apiBaseUrl: text("api_base_url"),
   defaultBranch: text("default_branch"),

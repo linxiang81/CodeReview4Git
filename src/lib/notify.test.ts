@@ -40,7 +40,6 @@ function addProject(name: string): number {
       slug: `slug-${name}-${Math.random().toString(36).slice(2, 8)}`,
       gitUrl: `https://example.com/${name}.git`,
       platform: "gitea",
-      authType: "https",
       status: "active",
       createdAt: new Date().toISOString(),
     })

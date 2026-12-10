@@ -4,8 +4,8 @@ import { and, eq } from "drizzle-orm"
 import { getDb, type Db } from "@/db"
 import { projectNotifyConfigs, projects, pushEvents, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
-import { encryptSecret } from "@/lib/crypto"
 import { cloneProject, fetchProject, makeWebhookSecret } from "@/lib/git"
+import { getConnection, resolveCreds } from "@/lib/git-connections"
 import { getReposDir } from "@/lib/data-dir"
 
 /**
@@ -17,7 +17,7 @@ import { getReposDir } from "@/lib/data-dir"
  * 所以要「保留历史审核结果」就必须保留一行项目记录，
  * 用 deleted_at 标记它已归档。
  *
- * 归档 = 清凭据 + 注销平台 webhook + 解绑通知配置 + 标记 deleted_at
+ * 归档 = 注销平台 webhook + 解绑 Git 连接 + 解绑通知配置 + 标记 deleted_at
  *      + 删本地克隆目录；**保留**审核记录、报告文件、推送事件、项目名称。
  *
  * 无任何历史的项目（从没有过推送）直接物理删行，不留归档痕迹。
@@ -94,12 +94,16 @@ export async function archiveProject(
 
   const hookId = result.hookWarning ? project.webhookPlatformId : null
 
-  // 3) 清凭据 + 解绑通知配置
+  // 3) 解绑 Git 连接 + 解绑通知配置
+  //
+  // 凭据现在只存在 git_connections 一处（projects 上不再有密文列），
+  // 所以「清凭据」= 把 git_connection_id 置 NULL。
+  //
+  // 顺序仍不可调换：必须先用现有凭据注销 webhook（第 1 步），再解绑连接——
+  // 反了就再也注销不掉平台侧的 hook。
   db.update(projects)
     .set({
-      usernameEnc: null,
-      passwordEnc: null,
-      sshKeyEnc: null,
+      gitConnectionId: null,
       webhookSecret: null,
       webhookPlatformId: hookId,
       llmConfigId: null,
@@ -173,11 +177,8 @@ export function purgeProject(projectId: number, db: Db = getDb()): PurgeResult {
 }
 
 export type RestoreInput = {
-  /** https 认证：用户名（可选） + 密码 / token（必填） */
-  username?: string | null
-  password?: string | null
-  /** ssh 认证：私钥（必填） */
-  sshKey?: string | null
+  /** 重新选择的 Git 连接 id（必填） */
+  gitConnectionId: number
   llmConfigId?: number | null
   notifyConfigIds?: number[]
 }
@@ -194,8 +195,8 @@ export type RestoreResult = {
 /**
  * 恢复已归档的项目。
  *
- * 归档时凭据已被清空，**恢复必须重新提供凭据**。
- * 步骤：写凭据 → 换新的 webhook secret → 清 deleted_at / 置 active
+ * 归档时 Git 连接已解绑，**恢复必须重新选择一条连接**。
+ * 步骤：绑定连接 → 换新的 webhook secret → 清 deleted_at / 置 active
  *      → 克隆（或复用残留目录）→ 注册 webhook → 补一次 fetch。
  */
 export async function restoreProject(
@@ -207,21 +208,23 @@ export async function restoreProject(
   if (!project) throw new Error("项目不存在")
   if (!project.deletedAt) throw new Error("项目未被删除，无需恢复")
 
-  const isSsh = project.authType === "ssh"
   const updates: Partial<typeof projects.$inferInsert> = {}
 
-  if (isSsh) {
-    if (!input.sshKey?.trim()) {
-      return { ok: false, message: "SSH 认证需要填写私钥", cloned: false, webhookRegistered: false }
-    }
-    updates.sshKeyEnc = encryptSecret(input.sshKey)
-  } else {
-    if (!input.password) {
-      return { ok: false, message: "HTTPS 认证需要填写密码或 token", cloned: false, webhookRegistered: false }
-    }
-    updates.passwordEnc = encryptSecret(input.password)
-    updates.usernameEnc = input.username ? encryptSecret(input.username) : null
+  // 连接必须存在；停用的连接也允许恢复（恢复后该项目同样拒跑新任务，
+  // 与「连接停用 → 项目任务失败」的语义一致）
+  const connection = getConnection(input.gitConnectionId, db)
+  if (!connection) {
+    return { ok: false, message: "Git 连接不存在", cloned: false, webhookRegistered: false }
   }
+  const creds = resolveCreds(connection)
+  if (!creds) {
+    return { ok: false, message: "Git 连接凭据解密失败", cloned: false, webhookRegistered: false }
+  }
+
+  updates.gitConnectionId = connection.id
+  // 平台与 API 地址跟随连接（项目侧是只读副本，恢复时重新对齐一次）
+  updates.platform = connection.platform
+  updates.apiBaseUrl = connection.apiBaseUrl
   if (input.llmConfigId !== undefined) updates.llmConfigId = input.llmConfigId
 
   // 旧的 webhook secret 已随归档作废，重新生成
@@ -241,13 +244,11 @@ export async function restoreProject(
 
   // 克隆到原 slug 对应的目录
   const destPath = path.join(getReposDir(), restored.slug)
-  const creds = {
-    authType: restored.authType,
-    usernameEnc: restored.usernameEnc,
-    passwordEnc: restored.passwordEnc,
-    sshKeyEnc: restored.sshKeyEnc,
+  const gitCreds = {
+    usernameEnc: connection.usernameEnc,
+    passwordEnc: connection.passwordEnc,
   }
-  const clone = await cloneProject(restored.gitUrl, creds, destPath)
+  const clone = await cloneProject(restored.gitUrl, gitCreds, destPath)
   if (!clone.ok) {
     return {
       ok: false,
@@ -261,7 +262,7 @@ export async function restoreProject(
   // cloneProject 在目录已存在时直接返回「已存在」而不更新远端，
   // 所以恢复后必须补一次 fetch，否则本地仓库停留在删除前的旧状态。
   try {
-    await fetchProject(restored.gitUrl, creds, destPath)
+    await fetchProject(restored.gitUrl, gitCreds, destPath)
   } catch {
     // fetch 失败不影响恢复（clone 已成功），后续可用「同步」按钮重试
   }

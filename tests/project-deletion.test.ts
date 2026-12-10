@@ -10,7 +10,7 @@ import { archiveProject, projectHasHistory, purgeProject } from "@/lib/project-d
 
 // 平台 webhook 调用要出网，测试里换成假实现（否则会真去解析 example.invalid）
 const { unregisterWebhookMock } = vi.hoisted(() => ({
-  unregisterWebhookMock: vi.fn(async (_project: { usernameEnc: string | null }) => ({
+  unregisterWebhookMock: vi.fn(async (_project: { gitConnectionId: number | null }) => ({
     ok: true,
     message: "webhook 已注销",
   })),
@@ -50,23 +50,40 @@ applyMigrations()
 
 function resetTables() {
   sqlite.exec(
-    "DELETE FROM project_notify_configs; DELETE FROM review_records; DELETE FROM push_events; DELETE FROM projects;",
+    "DELETE FROM project_notify_configs; DELETE FROM review_records; DELETE FROM push_events; DELETE FROM projects; DELETE FROM git_connections;",
   )
 }
 
+/** 建一条 Git 连接（凭据加密存储，与生产一致） */
+function addConnection(overrides: Partial<typeof schema.gitConnections.$inferInsert> = {}): number {
+  const r = db
+    .insert(schema.gitConnections)
+    .values({
+      name: `conn-${Math.random().toString(36).slice(2, 8)}`,
+      platform: "gitea",
+      apiBaseUrl: "https://example.invalid",
+      usernameEnc: encryptSecret("user"),
+      passwordEnc: encryptSecret("pass"),
+      enabled: true,
+      createdAt: new Date().toISOString(),
+      ...overrides,
+    })
+    .run()
+  return Number(r.lastInsertRowid)
+}
+
 function addProject(overrides: Partial<typeof schema.projects.$inferInsert> = {}): number {
+  const connectionId = addConnection()
   const r = db
     .insert(schema.projects)
     .values({
       name: "P",
       slug: `p-${Math.random().toString(36).slice(2, 8)}`,
       gitUrl: "https://example.invalid/p.git",
+      gitConnectionId: connectionId,
       platform: "gitea",
-      authType: "https",
+      apiBaseUrl: "https://example.invalid",
       status: "active",
-      usernameEnc: encryptSecret("user"),
-      passwordEnc: encryptSecret("pass"),
-      sshKeyEnc: null,
       webhookSecret: "secret-1",
       webhookPlatformId: 42,
       llmConfigId: null,
@@ -132,10 +149,8 @@ describe("归档式删除", () => {
     const p = getProject(pid)!
     expect(p.deletedAt).toBeTruthy()
     expect(p.status).toBe("disabled")
-    // 凭据与本地路径清空
-    expect(p.usernameEnc).toBeNull()
-    expect(p.passwordEnc).toBeNull()
-    expect(p.sshKeyEnc).toBeNull()
+    // Git 连接解绑（凭据只存在连接表里），本地路径清空
+    expect(p.gitConnectionId).toBeNull()
     expect(p.webhookSecret).toBeNull()
     expect(p.llmConfigId).toBeNull()
     expect(p.localPath).toBeNull()
@@ -217,9 +232,9 @@ describe("归档式删除", () => {
 
     expect(result.archived).toBe(false)
     expect(unregisterWebhookMock).toHaveBeenCalledTimes(1)
-    // 注销用的还是删除前的凭据（清凭据在注销之后）
-    const arg = unregisterWebhookMock.mock.calls[0][0] as { usernameEnc: string | null }
-    expect(arg.usernameEnc).toBeTruthy()
+    // 注销用的还是删除前的连接（解绑连接在注销之后）
+    const arg = unregisterWebhookMock.mock.calls[0][0] as { gitConnectionId: number | null }
+    expect(arg.gitConnectionId).toBeTruthy()
   })
 
   it("删除会清掉本地克隆目录（有无历史都清）", async () => {

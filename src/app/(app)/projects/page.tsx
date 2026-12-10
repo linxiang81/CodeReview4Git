@@ -2,7 +2,7 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import { asc, eq, isNotNull, isNull, sql } from "drizzle-orm"
 import { getDb } from "@/db"
-import { llmConfigs, notificationConfigs, projectNotifyConfigs, projects } from "@/db/schema"
+import { gitConnections, llmConfigs, notificationConfigs, projectNotifyConfigs, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
@@ -58,7 +58,7 @@ export default async function ProjectsPage(props: {
       platform: projects.platform,
       apiBaseUrl: projects.apiBaseUrl,
       defaultBranch: projects.defaultBranch,
-      authType: projects.authType,
+      gitConnectionId: projects.gitConnectionId,
       status: projects.status,
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
@@ -71,6 +71,20 @@ export default async function ProjectsPage(props: {
     .limit(paging.pageSize)
     .offset((page - 1) * paging.pageSize)
     .all()
+  // Git 连接：下拉选项 + 列表里展示连接名与停用状态
+  const connectionRows = db
+    .select({
+      id: gitConnections.id,
+      name: gitConnections.name,
+      platform: gitConnections.platform,
+      apiBaseUrl: gitConnections.apiBaseUrl,
+      enabled: gitConnections.enabled,
+    })
+    .from(gitConnections)
+    .orderBy(asc(gitConnections.id))
+    .all()
+  const connectionMap = new Map(connectionRows.map((c) => [c.id, c]))
+
   const channelRows = db
     .select({
       projectId: projectNotifyConfigs.projectId,
@@ -138,6 +152,7 @@ export default async function ProjectsPage(props: {
             mode="create"
             llmOptions={llmOptions}
             notifyOptions={notifyOptions}
+            connections={connectionRows}
             trigger={<Button>添加项目</Button>}
           />
         )}
@@ -170,7 +185,7 @@ export default async function ProjectsPage(props: {
               <TableHead>名称</TableHead>
               <TableHead>仓库地址</TableHead>
               <TableHead>平台</TableHead>
-              <TableHead>认证</TableHead>
+              <TableHead>连接</TableHead>
               <TableHead>LLM</TableHead>
               <TableHead>通知</TableHead>
               <TableHead>状态</TableHead>
@@ -185,7 +200,9 @@ export default async function ProjectsPage(props: {
                 </TableCell>
               </TableRow>
             )}
-            {rows.map((p) => (
+            {rows.map((p) => {
+              const conn = p.gitConnectionId ? connectionMap.get(p.gitConnectionId) : undefined
+              return (
               <TableRow key={p.id}>
                 <TableCell>{p.id}</TableCell>
                 <TableCell className="font-medium">
@@ -196,7 +213,18 @@ export default async function ProjectsPage(props: {
                   {p.gitUrl}
                 </TableCell>
                 <TableCell>{p.platform}</TableCell>
-                <TableCell>{p.authType.toUpperCase()}</TableCell>
+                <TableCell>
+                  {conn ? (
+                    <span className="inline-flex items-center gap-1">
+                      {conn.name}
+                      {!conn.enabled && (
+                        <Badge variant="destructive">连接已停用</Badge>
+                      )}
+                    </span>
+                  ) : (
+                    "-"
+                  )}
+                </TableCell>
                 <TableCell>{p.llmConfigId ? (llmName.get(p.llmConfigId) ?? p.llmConfigId) : "-"}</TableCell>
                 <TableCell className="max-w-[14rem] truncate text-xs">
                   {(channelMap.get(p.id) ?? []).join("、") || "-"}
@@ -218,22 +246,27 @@ export default async function ProjectsPage(props: {
                           project={{
                             id: p.id,
                             name: p.name,
-                            authType: p.authType,
                             platform: p.platform,
                             apiBaseUrl: p.apiBaseUrl,
                             defaultBranch: p.defaultBranch,
                           }}
                           llmOptions={llmOptions}
                           notifyOptions={notifyOptions}
+                          connections={connectionRows}
                         />
                       ) : (
                         <>
                           <ProjectDialog
                             mode="edit"
-                            project={p}
+                            project={{
+                              ...p,
+                              connectionName: conn?.name ?? null,
+                              connectionEnabled: conn?.enabled ?? null,
+                            }}
                             llmOptions={llmOptions}
                             notifyOptions={notifyOptions}
                             notifyConfigIds={notifyIdsByProject.get(p.id) ?? []}
+                            connections={connectionRows}
                             trigger={
                               <Button variant="outline" size="sm">
                                 编辑
@@ -248,7 +281,8 @@ export default async function ProjectsPage(props: {
                   </TableCell>
                 )}
               </TableRow>
-            ))}
+              )
+            })}
           </TableBody>
         </Table>
       </div>

@@ -8,6 +8,7 @@ import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
 import { runGit, fetchProject } from "@/lib/git"
+import { resolveProjectCreds } from "@/lib/git-connections"
 import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
 import { resolveFirstPushRange } from "@/lib/git-first-push"
 import { isZeroSha } from "@/lib/webhook-adapters"
@@ -194,13 +195,25 @@ async function runReview(
     return
   }
 
-  // fetch 更新对象
-  const creds = {
-    authType: project.authType,
-    usernameEnc: project.usernameEnc,
-    passwordEnc: project.passwordEnc,
-    sshKeyEnc: project.sshKeyEnc,
+  // 凭据来自关联的 Git 连接。连接缺失 / 停用 → 直接判失败，不进 fetch。
+  //
+  // 检查顺序：先本地仓库是否存在，再看连接。连接停用是「配置问题」，
+  // 失败原因要说清楚（否则用户只会看到 git fetch 失败这种笼统信息）。
+  const resolved = resolveProjectCreds(project)
+  if (resolved.status !== "ok") {
+    markFailed(recordId, resolved.reason)
+    return
   }
+  if (!resolved.connection.enabled) {
+    markFailed(recordId, "Git 连接已停用")
+    return
+  }
+  const creds = {
+    usernameEnc: resolved.connection.usernameEnc,
+    passwordEnc: resolved.connection.passwordEnc,
+  }
+
+  // fetch 更新对象
   const fetched = await fetchProject(project.gitUrl, creds, project.localPath)
   if (!fetched.ok) {
     markFailed(recordId, `git fetch 失败: ${fetched.message}`)

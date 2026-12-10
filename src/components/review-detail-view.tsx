@@ -82,13 +82,12 @@ export async function ReviewDetailView({
       name: projects.name,
       gitUrl: projects.gitUrl,
       platform: projects.platform,
-      apiBaseUrl: projects.apiBaseUrl,
       deletedAt: projects.deletedAt,
     })
     .from(projects)
     .where(eq(projects.id, record.projectId))
     .get()
-  // 推导 commit 浏览页链接：http(s) 仓库用 gitUrl，ssh 仓库用创建项目时填的平台地址；都不可用为 null
+  // 推导 commit 浏览页链接：http(s) 仓库用 gitUrl；不可用为 null
   const commitTarget = project ? resolveCommitLinkTarget(project) : null
 
   let detail: ReportDetail | null = null

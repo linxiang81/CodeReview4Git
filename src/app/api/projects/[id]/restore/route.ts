@@ -8,9 +8,7 @@ import { findMissingConfigIds } from "@/lib/notification-configs"
 import { restoreProject } from "@/lib/project-deletion"
 
 const restoreSchema = z.object({
-  username: z.string().optional().nullable(),
-  password: z.string().optional().nullable(),
-  sshKey: z.string().optional().nullable(),
+  gitConnectionId: z.number().int().positive(),
   llmConfigId: z.number().int().positive().optional().nullable(),
   notifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
 })
@@ -18,7 +16,7 @@ const restoreSchema = z.object({
 /**
  * 恢复已删除（归档）的项目。
  *
- * 归档时凭据已清空，所以恢复必须重新提供凭据。
+ * 归档时 Git 连接已解绑，所以恢复必须重新选择一条连接。
  */
 export async function POST(request: Request, ctx: RouteContext<"/api/projects/[id]/restore">) {
   try {

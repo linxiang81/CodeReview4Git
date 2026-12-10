@@ -4,8 +4,8 @@ import { z } from "zod"
 import { getDb } from "@/db"
 import { projects } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
-import { encryptSecret } from "@/lib/crypto"
-import { testConnectionPlain, makeWebhookSecret } from "@/lib/git"
+import { makeWebhookSecret, testConnectionPlain } from "@/lib/git"
+import { getConnection, resolveCreds, verifyApiCredentials } from "@/lib/git-connections"
 import { slugify } from "@/lib/slug"
 
 // 创建弹窗第 1 步：测试连接 → 通过即预创建项目行并注册 webhook（克隆在最终确认时执行）
@@ -25,12 +25,7 @@ export async function POST(request: Request) {
   const schema = z.object({
     name: z.string().min(1).max(64),
     gitUrl: z.string().min(1).max(512),
-    authType: z.enum(["https", "ssh"]),
-    username: z.string().optional().nullable(),
-    password: z.string().optional().nullable(),
-    sshKey: z.string().optional().nullable(),
-    platform: z.enum(["gitea", "gitlab", "github"]),
-    apiBaseUrl: z.string().max(256).optional().nullable(),
+    gitConnectionId: z.number().int().positive(),
     defaultBranch: z.string().optional().nullable(),
   })
   const parsed = schema.safeParse(body)
@@ -41,31 +36,38 @@ export async function POST(request: Request) {
     )
   }
   const data = parsed.data
-  if (data.authType === "https" && !/^https?:\/\/.+/.test(data.gitUrl)) {
-    return NextResponse.json({ error: "HTTPS 认证的仓库地址必须以 http(s):// 开头" }, { status: 400 })
-  }
-  if (data.authType === "ssh" && !/^(ssh:\/\/.+|[^@\s]+@[^:\s]+:.+)$/.test(data.gitUrl)) {
-    return NextResponse.json({ error: "SSH 仓库地址需为 git@host:path 或 ssh://URL 形式" }, { status: 400 })
-  }
-  if (data.authType === "https" && !data.password) {
-    return NextResponse.json({ error: "HTTPS 认证需要填写密码或 token" }, { status: 400 })
-  }
-  if (data.authType === "ssh" && !data.sshKey) {
-    return NextResponse.json({ error: "SSH 认证需要填写私钥" }, { status: 400 })
+
+  if (!/^https?:\/\/.+/.test(data.gitUrl)) {
+    return NextResponse.json({ error: "仓库地址必须以 http(s):// 开头" }, { status: 400 })
   }
 
-  // 先测连通性：失败则不落任何数据
+  const db = getDb()
+  const connection = getConnection(data.gitConnectionId, db)
+  if (!connection) {
+    return NextResponse.json({ error: "Git 连接不存在" }, { status: 400 })
+  }
+  if (!connection.enabled) {
+    return NextResponse.json({ error: "该 Git 连接已停用" }, { status: 400 })
+  }
+  const creds = resolveCreds(connection)
+  if (!creds) {
+    return NextResponse.json({ error: "Git 连接凭据解密失败" }, { status: 400 })
+  }
+
+  // 先测连通性：失败则不落任何数据。
+  // 平台 API 验凭据 + ls-remote 验仓库可达，两步都做。
+  const apiCheck = await verifyApiCredentials(connection.platform, connection.apiBaseUrl, creds)
+  if (!apiCheck.ok && apiCheck.fatal) {
+    return NextResponse.json({ ok: false, message: `凭据验证失败: ${apiCheck.message}` }, { status: 400 })
+  }
   const test = await testConnectionPlain(data.gitUrl, {
-    authType: data.authType,
-    username: data.username ?? null,
-    password: data.password ?? null,
-    sshKey: data.sshKey ?? null,
+    username: creds.username,
+    password: creds.password,
   })
   if (!test.ok) {
     return NextResponse.json({ ok: false, message: `连接失败: ${test.message}` }, { status: 400 })
   }
 
-  const db = getDb()
   let slug = slugify(data.name)
   let attempt = 1
   while (db.select().from(projects).where(eq(projects.slug, slug)).get()) {
@@ -77,12 +79,9 @@ export async function POST(request: Request) {
       name: data.name,
       slug,
       gitUrl: data.gitUrl,
-      authType: data.authType,
-      usernameEnc: data.username ? encryptSecret(data.username) : null,
-      passwordEnc: data.password ? encryptSecret(data.password) : null,
-      sshKeyEnc: data.sshKey ? encryptSecret(data.sshKey) : null,
-      platform: data.platform,
-      apiBaseUrl: data.apiBaseUrl ?? null,
+      gitConnectionId: connection.id,
+      platform: connection.platform,
+      apiBaseUrl: connection.apiBaseUrl,
       defaultBranch: data.defaultBranch ?? null,
       webhookSecret: makeWebhookSecret(),
       llmConfigId: null,

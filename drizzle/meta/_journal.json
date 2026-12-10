@@ -78,6 +78,20 @@
       "when": 1796907814658,
       "tag": "0010_nervous_magus",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796916169767,
+      "tag": "0011_git_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796916403547,
+      "tag": "0012_drop_project_creds",
+      "breakpoints": true
     }
   ]
 }

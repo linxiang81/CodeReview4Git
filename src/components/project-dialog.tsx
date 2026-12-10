@@ -17,14 +17,20 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
 import {
   NotifyConfigMultiSelect,
   type NotifyConfigOption,
 } from "@/components/notify-config-multi-select"
-import { cn } from "@/lib/utils"
-
 type LlmOption = { id: number; name: string; modelName: string }
+
+/** 可选的 Git 连接（供项目弹窗下拉） */
+export type GitConnectionOption = {
+  id: number
+  name: string
+  platform: string
+  apiBaseUrl: string
+  enabled: boolean
+}
 
 export type ProjectDialogProject = {
   id: number
@@ -33,14 +39,16 @@ export type ProjectDialogProject = {
   platform: string
   apiBaseUrl: string | null
   defaultBranch: string | null
-  authType: string
+  gitConnectionId: number | null
+  connectionName: string | null
+  connectionEnabled: boolean | null
   llmConfigId: number | null
   status: string
 }
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
 
-const STEPS = ["仓库与认证", "审核与 Webhook"]
+const STEPS = ["仓库与连接", "审核与 Webhook"]
 
 function StepIndicator({ current }: { current: number }) {
   return (
@@ -75,11 +83,36 @@ function StepIndicator({ current }: { current: number }) {
   )
 }
 
+/**
+ * URL 的 host（含端口），用于「仓库地址 → 连接」匹配。
+ *
+ * 与服务端 git-connections.ts 的 hostOf 同口径：剥掉 userinfo，端口参与比较。
+ * 在浏览器里跑，所以不能用 node:url——但 URL 是 web 标准，两端行为一致。
+ */
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/** host 与仓库地址匹配的连接 id 列表（0 个或多个时不应自动选择） */
+function matchingConnectionIds(
+  gitUrl: string,
+  connections: GitConnectionOption[],
+): number[] {
+  const host = hostOf(gitUrl)
+  if (!host) return []
+  return connections.filter((c) => hostOf(c.apiBaseUrl) === host).map((c) => c.id)
+}
+
 export function ProjectDialog({
   mode,
   llmOptions,
   notifyOptions,
   notifyConfigIds,
+  connections,
   project,
   trigger,
 }: {
@@ -87,6 +120,7 @@ export function ProjectDialog({
   llmOptions: LlmOption[]
   notifyOptions?: NotifyConfigOption[]
   notifyConfigIds?: number[]
+  connections?: GitConnectionOption[]
   project?: ProjectDialogProject
   trigger: React.ReactNode
 }) {
@@ -94,16 +128,18 @@ export function ProjectDialog({
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState(1)
 
-  // 第 1 步：仓库与认证
+  // 第 1 步：仓库与连接
   const [name, setName] = useState("")
   const [gitUrl, setGitUrl] = useState("")
-  const [platform, setPlatform] = useState("gitea")
-  const [apiBaseUrl, setApiBaseUrl] = useState("")
+  const [connectionId, setConnectionId] = useState("")
+  /**
+   * 用户是否手动选过连接。
+   *
+   * 手动选过之后，本次弹窗内不再按 URL 自动切换——用户的显式选择优先于
+   * 自动推断。这避免了「我刚选了 A，输入 URL 又被悄悄改成 B」。
+   */
+  const [connectionTouched, setConnectionTouched] = useState(false)
   const [defaultBranch, setDefaultBranch] = useState("")
-  const [authType, setAuthType] = useState("https")
-  const [username, setUsername] = useState("")
-  const [password, setPassword] = useState("")
-  const [sshKey, setSshKey] = useState("")
   const [preparing, setPreparing] = useState(false)
   const [createdId, setCreatedId] = useState<number | null>(null)
 
@@ -124,6 +160,28 @@ export function ProjectDialog({
   const isCreate = mode === "create"
   const projectId = isCreate ? createdId : project?.id
   const page1Locked = !isCreate || !!createdId
+  const connectionList = connections ?? []
+  const selectedConnection = connectionList.find((c) => String(c.id) === connectionId) ?? null
+
+  /**
+   * 仓库地址变化时按 host 自动切换连接。
+   *
+   * 规则（已确认）：
+   * - 只有**唯一**命中且与当前选择不同时才自动切，并给出提示
+   * - 命中 0 个或多个 → 不动（让用户自己选）
+   * - 用户手动选过 → 不再自动切
+   * - 编辑模式（已创建的项目）→ 不自动切
+   */
+  function applyAutoMatch(url: string) {
+    if (!isCreate || connectionTouched || page1Locked) return
+    const cands = matchingConnectionIds(url, connectionList)
+    if (cands.length !== 1) return
+    const next = String(cands[0])
+    if (next === connectionId) return
+    setConnectionId(next)
+    const name = connectionList.find((c) => String(c.id) === next)?.name
+    toast.info(`已按仓库地址自动选择连接${name ? `：${name}` : ""}`)
+  }
 
   async function loadWebhook(id: number) {
     setHookLoading(true)
@@ -149,13 +207,9 @@ export function ProjectDialog({
       if (isCreate) {
         setName("")
         setGitUrl("")
-        setPlatform("gitea")
-        setApiBaseUrl("")
+        setConnectionId("")
+        setConnectionTouched(false)
         setDefaultBranch("")
-        setAuthType("https")
-        setUsername("")
-        setPassword("")
-        setSshKey("")
         setCreatedId(null)
         setLlmConfigId("")
         setSelectedNotifyIds([])
@@ -187,8 +241,9 @@ export function ProjectDialog({
   async function prepare() {
     if (!name.trim()) return setError("请填写项目名称")
     if (!gitUrl.trim()) return setError("请填写 Git 仓库地址")
-    if (authType === "https" && !password) return setError("HTTPS 认证需要填写密码或 token")
-    if (authType === "ssh" && !sshKey.trim()) return setError("SSH 认证需要填写私钥")
+    if (!connectionId) return setError("请选择 Git 连接")
+    const conn = connectionList.find((c) => String(c.id) === connectionId)
+    if (conn && !conn.enabled) return setError(`Git 连接「${conn.name}」已停用`)
     setPreparing(true)
     setError(null)
     try {
@@ -198,12 +253,7 @@ export function ProjectDialog({
         body: JSON.stringify({
           name: name.trim(),
           gitUrl: gitUrl.trim(),
-          authType,
-          username: username || null,
-          password: password || null,
-          sshKey: sshKey || null,
-          platform,
-          apiBaseUrl: apiBaseUrl || null,
+          gitConnectionId: Number(connectionId),
           defaultBranch: defaultBranch || null,
         }),
       })
@@ -326,7 +376,7 @@ export function ProjectDialog({
           <DialogDescription>
             {isCreate
               ? "第 1 步测试连接通过后即创建项目，克隆在最后确认时执行"
-              : "仓库与认证创建后锁定；LLM、Webhook、通知配置可调整"}
+              : "仓库与连接创建后锁定；LLM、Webhook、通知配置可调整"}
           </DialogDescription>
         </DialogHeader>
         <StepIndicator current={step} />
@@ -358,105 +408,73 @@ export function ProjectDialog({
               <Label htmlFor="pd-url">Git 仓库地址</Label>
               <Input
                 id="pd-url"
-                placeholder="https://host/owner/repo.git 或 git@host:owner/repo.git"
+                placeholder="https://host/owner/repo.git"
                 value={isCreate ? gitUrl : (project?.gitUrl ?? "")}
-                onChange={(e) => setGitUrl(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setGitUrl(v)
+                  applyAutoMatch(v)
+                }}
                 disabled={page1Locked}
                 className="font-mono text-xs"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="pd-conn">Git 连接</Label>
+              <select
+                id="pd-conn"
+                value={isCreate ? connectionId : (project?.gitConnectionId ? String(project.gitConnectionId) : "")}
+                onChange={(e) => {
+                  setConnectionId(e.target.value)
+                  setConnectionTouched(true)
+                }}
+                disabled={page1Locked}
+                className={selectClass}
+              >
+                <option value="">（请选择）</option>
+                {connectionList.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name}
+                    {c.enabled ? "" : "（已停用）"}
+                  </option>
+                ))}
+              </select>
+              {isCreate ? (
+                <p className="text-xs text-muted-foreground">
+                  登录信息由连接提供，无需重复填写。填写仓库地址时会按 host 自动匹配唯一连接。
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  连接与仓库地址创建后锁定；如需更换，请删除项目后重新添加。
+                </p>
+              )}
+              {isCreate && connectionId && selectedConnection && !selectedConnection.enabled && (
+                <p className="text-xs text-destructive">
+                  该连接已停用，无法用于新项目。请先在「Git 连接」页面启用。
+                </p>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>平台</Label>
-                <select
-                  value={isCreate ? platform : (project?.platform ?? "gitea")}
-                  onChange={(e) => setPlatform(e.target.value)}
-                  disabled={page1Locked}
-                  className={selectClass}
-                >
-                  <option value="gitea">gitea</option>
-                  <option value="gitlab">gitlab</option>
-                  <option value="github">github</option>
-                </select>
+                <div className="rounded-md border p-2 text-sm text-muted-foreground">
+                  {isCreate ? (selectedConnection?.platform ?? "-") : (project?.platform ?? "-")}
+                </div>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="pd-api">平台 API 地址（注册 webhook 用）</Label>
-                <Input
+                <Label htmlFor="pd-api">平台 API 地址</Label>
+                <div
                   id="pd-api"
-                  placeholder="例如 http://localhost:3033"
-                  value={isCreate ? apiBaseUrl : (project?.apiBaseUrl ?? "")}
-                  onChange={(e) => setApiBaseUrl(e.target.value)}
-                  disabled={page1Locked}
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label>认证方式</Label>
-              <div
-                className="inline-flex rounded-md border p-0.5"
-                role="group"
-                aria-label="认证方式"
-              >
-                {(["https", "ssh"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    disabled={page1Locked}
-                    onClick={() => setAuthType(t)}
-                    className={cn(
-                      "rounded px-3 py-1 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                      (isCreate ? authType : project?.authType) === t
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t === "https" ? "HTTPS" : "SSH 私钥"}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {isCreate ? (
-              authType === "https" ? (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="pd-user">用户名（可选）</Label>
-                    <Input
-                      id="pd-user"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      autoComplete="off"
-                      disabled={page1Locked}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="pd-pass">密码 / Access Token</Label>
-                    <Input
-                      id="pd-pass"
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      autoComplete="new-password"
-                      disabled={page1Locked}
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="pd-key">SSH 私钥</Label>
-                  <Textarea
-                    id="pd-key"
-                    rows={4}
-                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                    value={sshKey}
-                    onChange={(e) => setSshKey(e.target.value)}
-                    className="font-mono text-xs"
-                    disabled={page1Locked}
-                  />
+                  className="truncate rounded-md border p-2 font-mono text-xs text-muted-foreground"
+                  title={isCreate ? (selectedConnection?.apiBaseUrl ?? "") : (project?.apiBaseUrl ?? "")}
+                >
+                  {isCreate ? (selectedConnection?.apiBaseUrl ?? "-") : (project?.apiBaseUrl ?? "-")}
                 </div>
-              )
-            ) : (
-              <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                认证凭据已加密保存，此页信息创建后不可修改；如需更换仓库地址或凭据，请删除项目后重新添加。
+              </div>
+            </div>
+            {!isCreate && project?.connectionEnabled === false && (
+              <p className="rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+                该项目引用的 Git 连接已停用，新审核任务将无法执行。
               </p>
             )}
             {isCreate && createdId && (
@@ -489,9 +507,9 @@ export function ProjectDialog({
                 className={selectClass}
               >
                 <option value="">（未配置）</option>
-                {llmOptions.map((l) => (
-                  <option key={l.id} value={String(l.id)}>
-                    {l.name}（{l.modelName}）
+                {llmOptions.map((o) => (
+                  <option key={o.id} value={String(o.id)}>
+                    {o.name}（{o.modelName}）
                   </option>
                 ))}
               </select>

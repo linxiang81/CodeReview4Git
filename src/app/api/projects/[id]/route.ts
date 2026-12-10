@@ -4,8 +4,8 @@ import { z } from "zod"
 import { getDb } from "@/db"
 import { projects } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
-import { encryptSecret } from "@/lib/crypto"
 import { findMissingConfigIds, setProjectNotifyConfigs } from "@/lib/notification-configs"
+import { resolveProjectCreds } from "@/lib/git-connections"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
@@ -24,18 +24,11 @@ async function guard() {
 
 const patchSchema = z.object({
   name: z.string().min(1).max(64).optional(),
-  // gitUrl 不接受修改：仓库地址创建后锁定，改地址需删除重建
-  platform: z.enum(["gitea", "gitlab", "github"]).optional(),
-  apiBaseUrl: z.string().max(256).optional().nullable(),
   defaultBranch: z.string().optional().nullable(),
-  authType: z.enum(["https", "ssh"]).optional(),
   llmConfigId: z.number().int().positive().optional().nullable(),
   // 通知配置多选；空数组 = 不通知
   notifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
   status: z.enum(["active", "disabled"]).optional(),
-  username: z.string().optional().nullable(),
-  password: z.string().optional().nullable(),
-  sshKey: z.string().optional().nullable(),
 })
 
 export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[id]">) {
@@ -62,7 +55,18 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   if (project.deletedAt) {
     return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
   }
-  const { name, platform, apiBaseUrl, defaultBranch, authType, llmConfigId, notifyConfigIds, status, username, password, sshKey } = parsed.data
+  // 仓库地址、连接、平台、凭据创建后一律锁定：改这些需要删除重建项目。
+  // 出现这些字段直接报错（而不是静默忽略），避免调用方以为改成功了。
+  const raw = body as Record<string, unknown>
+  const locked = ["gitUrl", "gitConnectionId", "platform", "apiBaseUrl", "authType", "username", "password", "sshKey"]
+  const offending = locked.filter((k) => raw[k] !== undefined)
+  if (offending.length > 0) {
+    return NextResponse.json(
+      { error: `字段创建后不可修改: ${offending.join(", ")}` },
+      { status: 400 },
+    )
+  }
+  const { name, defaultBranch, llmConfigId, notifyConfigIds, status } = parsed.data
   if (notifyConfigIds !== undefined) {
     const missing = findMissingConfigIds(notifyConfigIds, db)
     if (missing.length > 0) {
@@ -74,15 +78,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   }
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
-  if (platform !== undefined) updates.platform = platform
-  if (apiBaseUrl !== undefined) updates.apiBaseUrl = apiBaseUrl
   if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch
-  if (authType !== undefined) updates.authType = authType
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
-  if (username !== undefined) updates.usernameEnc = username ? encryptSecret(username) : null
-  if (password !== undefined) updates.passwordEnc = password ? encryptSecret(password) : null
-  if (sshKey !== undefined) updates.sshKeyEnc = sshKey ? encryptSecret(sshKey) : null
   if (Object.keys(updates).length > 0) {
     db.update(projects).set(updates).where(eq(projects.id, projectId)).run()
   }
@@ -155,24 +153,43 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   if (project.deletedAt) {
     return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
   }
-  const creds = {
-    authType: project.authType,
-    usernameEnc: project.usernameEnc,
-    passwordEnc: project.passwordEnc,
-    sshKeyEnc: project.sshKeyEnc,
-  }
+  // 凭据来自关联的 Git 连接；未绑定 / 已删除 / 解密失败 → 无法执行 git 操作。
+  // 三种失败的原因不同（配置问题 vs 环境问题），提示也不同，故分开返回。
+  const resolved = resolveProjectCreds(project)
+  const creds =
+    resolved.status === "ok"
+      ? { usernameEnc: resolved.connection.usernameEnc, passwordEnc: resolved.connection.passwordEnc }
+      : null
   if (body.action === "test-connection") {
+    if (!creds) {
+      return NextResponse.json(
+        { ok: false, message: resolved.status === "ok" ? "无可用凭据" : resolved.reason },
+        { status: 400 },
+      )
+    }
     const result = await testConnection(project.gitUrl, creds)
     return NextResponse.json(result)
   }
   if (body.action === "fetch") {
     if (!project.localPath) return NextResponse.json({ ok: false, message: "项目未克隆" }, { status: 400 })
+    if (!creds) {
+      return NextResponse.json(
+        { ok: false, message: resolved.status === "ok" ? "无可用凭据" : resolved.reason },
+        { status: 400 },
+      )
+    }
     const result = await fetchProject(project.gitUrl, creds, project.localPath)
     return NextResponse.json(result)
   }
   if (body.action === "clone") {
     if (project.localPath && fs.existsSync(path.join(project.localPath, ".git"))) {
       return NextResponse.json({ ok: true, message: "已克隆" })
+    }
+    if (!creds) {
+      return NextResponse.json(
+        { ok: false, message: resolved.status === "ok" ? "无可用凭据" : resolved.reason },
+        { status: 400 },
+      )
     }
     const destPath = path.join(getReposDir(), project.slug)
     const result = await cloneProject(project.gitUrl, creds, destPath)

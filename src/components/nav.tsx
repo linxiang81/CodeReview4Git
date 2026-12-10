@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import {
   LayoutDashboard,
   FolderGit2,
+  GitBranch,
   ClipboardList,
   CalendarRange,
   Settings,
@@ -35,6 +36,7 @@ const NAV_GROUPS: NavItem[][] = [
   ],
   [
     { href: "/projects", label: "项目管理", icon: FolderGit2 },
+    { href: "/git-connections", label: "Git 连接", icon: GitBranch, adminOnly: true },
     { href: "/llm-configs", label: "LLM 配置", icon: Settings, adminOnly: true },
     { href: "/notification-configs", label: "通知配置", icon: Bell, adminOnly: true },
     { href: "/users", label: "用户管理", icon: Users, adminOnly: true },

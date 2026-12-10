@@ -136,6 +136,17 @@ docs/p0-findings.md   # 环境实测结论
   - 已归档项目一律 409：PATCH / POST（clone·fetch·sync）/ branches / webhook / 手工审核；`/api/webhook/<id>` 收 push 返回 403；重试接口拦下（否则会造一条注定失败的记录）
   - `worker.ts` 见 `project.deletedAt` 直接标失败（覆盖删除瞬间正在跑的记录）；归档时把 `queued` 记录标 `skipped`（否则 worker 拿 `localPath=null` 标失败，日志全是噪音）
 
+- **Git 连接（git_connections）**：Git 平台的登录信息统一存在 `git_connections` 表，`projects` 只留 `git_connection_id` 外键。关键约定：
+  - **凭据只有一处**：`projects` 上不再有 `username_enc` / `password_enc` / `ssh_key_enc` 三列（迁移 0012 已删）。任何代码若从项目行取凭据都是错的，一律走 `resolveProjectCreds()`
+  - **平台与 API 地址是「冗余副本」**：`projects.platform` / `projects.api_base_url` 是建项目时从连接复制的一份，**不回写**。原因：连接被删 / 被改都不应让历史审核记录的 commit 链接与 webhook 验签错位（入站验签读的是项目自己的副本）
+  - **API 地址的运行时来源是连接**：`platforms.ts` 的 `normalizeApiBase(project, connection)` 优先取连接的地址——地址填错时（子路径部署尤其易错）要能改连接来修正，而项目副本只作连接被删后的兜底
+  - **host 匹配**：`hostOf()` 用 `new URL().host`，**端口参与比较**、userinfo 被 `URL` 自动剥离。匹配到**唯一**连接才自动切换；0 个或多个都不自动切（用户手动选过则本次弹窗内不再自动切）
+  - **删连接**：有 active 项目引用 → 409 拦下（凭据是运行期刚需，静默让一批项目集体失败是最糟体验）；只被归档项目引用 → 允许删，`ON DELETE SET NULL` 自动置空
+  - **停用连接** = 拒跑新审核任务（worker 标失败「Git 连接已停用」），项目自身 `status` 不变，列表加「连接已停用」标
+  - `resolveProjectCreds()` **必须区分三种状态**：`ok` / `unbound`（未绑定或连接已删 → 配置问题）/ `decrypt_failed`（`CRED_MASTER_KEY` 换过 → 环境问题）。合并成一个 null 会让排查走错方向
+- **迁移 0011/0012 的守卫**：0011 里有一条「条件插入 + NOT NULL 冲突」的哨兵——若存在「未归档但无 HTTPS 凭据」的项目（SSH 项目或异常行），它们的 `ssh_key_enc` 会在 0012 被删且无法回填，属不可逆丢失，故**强制中止整次迁移并回滚**（drizzle 把所有迁移放在同一事务里）。原始报错 `NOT NULL constraint failed: git_connections.password_enc` 由 `src/db/migrate.ts` 的 `translateMigrationError()` 翻译成可读提示。**别把这条守卫删掉**——它挡的是「删列前没确认数据前提」这个不可逆操作
+- **SSH 支持已完全移除**：`git.ts` 无 ssh 分支、`commit-links.ts` 无 ssh 回退分支（`resolveCommitLinkTarget` 只从 http(s) gitUrl 推导）、项目弹窗无 SSH 选项。生产库确认无 SSH 项目
+
 ## E2E 自测脚本
 
 ```bash
