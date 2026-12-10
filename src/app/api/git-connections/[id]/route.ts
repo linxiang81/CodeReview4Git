@@ -10,6 +10,7 @@ import {
   getConnection,
   getConnectionByName,
   hostOf,
+  probeApiReachable,
   resolveCreds,
   verifyApiCredentials,
 } from "@/lib/git-connections"
@@ -120,6 +121,16 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/git-connec
       // 只在「地址本身不对」时拒绝；凭据不是 token（401）不阻断——
       // 那种凭据本来就能 clone，改地址不该被它挡住。
       if (!probe.ok && probe.fatal) {
+        return NextResponse.json(
+          { error: `新地址验证失败: ${probe.message}` },
+          { status: 400 },
+        )
+      }
+    } else {
+      // 凭据解密失败（多半是 CRED_MASTER_KEY 换过）：仍然要校验地址本身，
+      // 否则「改地址必须独立校验」在这个子路径上等于没有——地址直接落库无任何校验。
+      const probe = await probeApiReachable(existing.platform, newApiBaseUrl)
+      if (!probe.ok) {
         return NextResponse.json(
           { error: `新地址验证失败: ${probe.message}` },
           { status: 400 },

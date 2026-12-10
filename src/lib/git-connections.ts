@@ -141,6 +141,38 @@ function platformApiHeaders(platform: string, token: string): Record<string, str
 }
 
 /**
+ * 探测平台 API 地址是否可达（不带凭据）。
+ *
+ * 用途：凭据解密失败时仍能校验「地址本身对不对」——
+ * 无凭据请求会返回 401（说明地址可达、只是没给凭据），
+ * 而地址错 / 网络不通会是 fetch 失败或 404。
+ */
+export async function probeApiReachable(
+  platform: string,
+  apiBaseUrl: string,
+): Promise<{ ok: boolean; message: string }> {
+  const path = userApiPath(platform, apiBaseUrl)
+  if (!path) return { ok: false, message: "平台 API 地址无法解析" }
+  try {
+    const res = await fetch(path, {
+      signal: AbortSignal.timeout(15000),
+      redirect: "manual",
+    })
+    // 401/403 = 地址可达（只是没带凭据）→ 地址本身没问题
+    if (res.status === 401 || res.status === 403) {
+      return { ok: true, message: "平台 API 地址可达" }
+    }
+    if (res.status >= 500) {
+      return { ok: false, message: `平台返回 HTTP ${res.status}` }
+    }
+    // 200 也算可达（某些部署允许匿名读 user 端点）
+    return { ok: true, message: "平台 API 地址可达" }
+  } catch (e) {
+    return { ok: false, message: `无法访问平台 API：${(e as Error).message}` }
+  }
+}
+
+/**
  * 用平台 API 验证凭据。
  *
  * 返回 ok=false 时 message 是可直接展示给用户的说明。

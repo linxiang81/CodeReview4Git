@@ -151,6 +151,10 @@ docs/p0-findings.md   # 环境实测结论
 - **迁移 0011/0012 的守卫**：0011 里有一条「条件插入 + NOT NULL 冲突」的哨兵——条件是「存在未归档且（`password_enc` 为空 或 `ssh_key_enc` 非空）的项目」。这类项目的凭据无法进连接表（连接表只接受 HTTPS 凭据），`ssh_key_enc` 会在 0012 被删掉，属**不可逆丢失**，故强制中止整次迁移并回滚（drizzle 把所有迁移放在同一事务里）。守卫条件必须覆盖 0012 的删列范围，只查 `password_enc IS NULL` 会漏掉「HTTPS 与 SSH 凭据同时存在」的混合行。原始报错 `NOT NULL constraint failed: git_connections.password_enc` 由 `src/db/migrate.ts` 的 `translateMigrationError()` 翻译成可读提示。**别把这条守卫删掉**——它挡的是「删列前没确认数据前提」这个不可逆操作
 - **0011 的 origin 推导表达式**：从 `git_url` 推 `api_base_url`（剥 userinfo、不含子路径）。userinfo 的处理要特别注意位置换算——`instr(substr(...), '@')` 返回的是 **authority 内的相对位置**，不能直接当原串的绝对位置传给外层 `substr`（实测会把 `https://user:pw@host/o/r.git` 推成 `https://t`）。`tests/db/git-connections-migration.test.ts` 覆盖了 7 种 URL 形态，改这个表达式前先跑那个测试
 - **SSH 支持已完全移除**：`git.ts` 无 ssh 分支、`commit-links.ts` 无 ssh 回退分支（`resolveCommitLinkTarget` 只从 http(s) gitUrl 推导）、项目弹窗无 SSH 选项。生产库确认无 SSH 项目
+- **已知限制**（不是缺陷，是刻意留下的边界）：
+  - `syncWebhookForProject` 是「先注销、后注册」。若平台瞬时不可达导致注销失败而随后注册成功，平台侧会留下 2 个 hook——重复投递会被去重逻辑吸收，不产生数据错误。这是改造前就有的行为
+  - 恢复弹窗的「该连接已删除」判定按**连接名**匹配（归档时快照的是名字）。连接改名后仍在，会被误报为「已删除」——用户仍能在下拉里看到并选中它，只是提示文案不准
+  - `api_verified` 只在创建 / 改密码时更新。凭据在平台侧被吊销后列表仍显示「可用」，直到下次改密码或建项目时才会被发现
 
 ## E2E 自测脚本
 
