@@ -26,15 +26,22 @@ export async function POST(
   if (project.status !== "active") {
     return NextResponse.json({ error: "项目已停用" }, { status: 403 })
   }
-  // Git 连接已停用 → 同样拒收 push。
+  // Git 连接不可用 → 同样拒收 push。
   //
-  // 不在这里拦的话，每个 push 都会建一条审核记录，worker 再因「连接已停用」
-  // 把它标成失败——审核记录列表里全是无意义的失败条目。
-  if (project.gitConnectionId) {
-    const conn = getConnection(project.gitConnectionId)
-    if (conn && !conn.enabled) {
-      return NextResponse.json({ error: "Git 连接已停用" }, { status: 403 })
-    }
+  // 覆盖四种情况：未绑定连接 / 连接已被删除 / 连接已停用 / 凭据解密失败。
+  //
+  // ⚠️ 不要写成「if (gitConnectionId) { ... }」——未绑定时 gitConnectionId 为 NULL，
+  // 整个分支被跳过，push 会穿透到 secret 校验并成功入队，worker 再把它标成失败：
+  // 审核记录列表里全是无意义的失败条目。
+  const conn = project.gitConnectionId ? getConnection(project.gitConnectionId) : null
+  if (!project.gitConnectionId) {
+    return NextResponse.json({ error: "项目未绑定 Git 连接" }, { status: 403 })
+  }
+  if (!conn) {
+    return NextResponse.json({ error: "项目绑定的 Git 连接已被删除" }, { status: 403 })
+  }
+  if (!conn.enabled) {
+    return NextResponse.json({ error: "Git 连接已停用" }, { status: 403 })
   }
   const tokenFromUrl = new URL(request.url).searchParams.get("secret")
   const providedSecret = tokenFromUrl ?? ""

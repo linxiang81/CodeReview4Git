@@ -216,7 +216,16 @@ async function runReview(
   // fetch 更新对象
   const fetched = await fetchProject(project.gitUrl, creds, project.localPath)
   if (!fetched.ok) {
-    markFailed(recordId, `git fetch 失败: ${fetched.message}`)
+    // 认证类错误多半是凭据被平台吊销 / 过期——git 的报错五花八门，
+    // 不加这句提示，用户只会看到「Authentication failed」这种费解信息。
+    const authIssue = /authentication failed|could not read username|401|403|invalid credentials/i.test(
+      fetched.message,
+    )
+    markFailed(
+      recordId,
+      `git fetch 失败: ${fetched.message}` +
+        (authIssue ? "（凭据可能已被平台吊销或过期，请在「Git 连接」页面更新）" : ""),
+    )
     return
   }
 

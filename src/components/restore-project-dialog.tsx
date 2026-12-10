@@ -133,7 +133,7 @@ export function RestoreProjectDialog({
             <p className="text-xs text-muted-foreground">
               归档时连接已解绑，请重新选择一条连接（登录信息在「Git 连接」页面维护）。
             </p>
-            {project.archivedConnectionName && (
+            {project.archivedConnectionName ? (
               <p className="text-xs text-muted-foreground">
                 归档前使用的是
                 <span className="font-medium text-foreground">
@@ -144,6 +144,12 @@ export function RestoreProjectDialog({
                 !connections.some((c) => c.name === project.archivedConnectionName) &&
                 "，该连接已删除"}
                 ）。请选择同一平台的连接，否则 webhook 会注册到错误的平台。
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                原连接信息未记录（升级前归档的项目没有此信息）。项目原平台为
+                {project.platform}
+                ，请选择同一平台的连接。
               </p>
             )}
           </div>

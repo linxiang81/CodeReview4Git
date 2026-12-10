@@ -23,10 +23,21 @@ it("queues a first push, deduplicates redelivery, and ignores deletion", async (
     const db = drizzle(sqlite, { schema })
     migrate(db, { migrationsFolder: "./drizzle" })
     vi.mocked(getDb).mockReturnValue(db)
+    // 项目必须绑定一条可用的 Git 连接：webhook 入口会拒收「未绑定 / 连接已删 /
+    // 连接已停用」的 push（否则 push 会入队、再被 worker 标成无意义的失败记录）。
+    const connection = db.insert(schema.gitConnections).values({
+      name: "test-conn",
+      platform: "gitlab",
+      apiBaseUrl: "https://gitlab.example.com",
+      passwordEnc: "not-a-real-cipher",
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    }).returning({ id: schema.gitConnections.id }).get()
     const { id } = db.insert(schema.projects).values({
       name: "Test",
       slug: "test",
       gitUrl: "https://example.invalid/test/repo.git",
+      gitConnectionId: connection.id,
       platform: "gitlab",
       webhookSecret: "test-secret",
       createdAt: new Date().toISOString(),
