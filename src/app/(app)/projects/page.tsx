@@ -1,5 +1,6 @@
+import Link from "next/link"
 import { redirect } from "next/navigation"
-import { asc, eq, sql } from "drizzle-orm"
+import { asc, eq, isNotNull, isNull, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, notificationConfigs, projectNotifyConfigs, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
@@ -17,7 +18,9 @@ import {
 import { ProjectDialog } from "@/components/project-dialog"
 import { ManualReviewButton } from "@/components/manual-review-button"
 import { ProjectRowMenu } from "@/components/project-row-menu"
+import { RestoreProjectDialog } from "@/components/restore-project-dialog"
 import { Pagination } from "@/components/pagination"
+import { cn } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
 
@@ -31,7 +34,19 @@ export default async function ProjectsPage(props: {
   const paging = parsePagingParams(sp)
 
   const db = getDb()
-  const total = db.select({ c: sql<number>`count(*)` }).from(projects).get()?.c ?? 0
+  // 「已删除」Tab：列出归档项目（deleted_at 非空）
+  const showDeleted = sp.tab === "deleted"
+  const total = showDeleted
+    ? (db
+        .select({ c: sql<number>`count(*)` })
+        .from(projects)
+        .where(isNotNull(projects.deletedAt))
+        .get()?.c ?? 0)
+    : (db
+        .select({ c: sql<number>`count(*)` })
+        .from(projects)
+        .where(isNull(projects.deletedAt))
+        .get()?.c ?? 0)
   const totalPages = Math.max(1, Math.ceil(total / paging.pageSize))
   const page = Math.min(paging.page, totalPages)
   const rows = db
@@ -48,8 +63,10 @@ export default async function ProjectsPage(props: {
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
       webhookPlatformId: projects.webhookPlatformId,
+      deletedAt: projects.deletedAt,
     })
     .from(projects)
+    .where(showDeleted ? isNotNull(projects.deletedAt) : isNull(projects.deletedAt))
     .orderBy(asc(projects.id))
     .limit(paging.pageSize)
     .offset((page - 1) * paging.pageSize)
@@ -116,7 +133,7 @@ export default async function ProjectsPage(props: {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">项目管理</h1>
-        {isAdmin && (
+        {isAdmin && !showDeleted && (
           <ProjectDialog
             mode="create"
             llmOptions={llmOptions}
@@ -124,6 +141,26 @@ export default async function ProjectsPage(props: {
             trigger={<Button>添加项目</Button>}
           />
         )}
+      </div>
+      <div className="flex items-center gap-2 border-b">
+        <Link
+          href="/projects"
+          className={cn(
+            "px-3 py-1.5 text-sm",
+            showDeleted ? "text-muted-foreground" : "border-b-2 border-primary font-medium",
+          )}
+        >
+          项目
+        </Link>
+        <Link
+          href="/projects?tab=deleted"
+          className={cn(
+            "px-3 py-1.5 text-sm",
+            showDeleted ? "border-b-2 border-primary font-medium" : "text-muted-foreground",
+          )}
+        >
+          已删除
+        </Link>
       </div>
       <div className="rounded-md border">
         <Table>
@@ -165,27 +202,48 @@ export default async function ProjectsPage(props: {
                   {(channelMap.get(p.id) ?? []).join("、") || "-"}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={p.localPath ? "outline" : "secondary"}>
-                    {p.localPath ? "已克隆" : "未克隆"}
-                  </Badge>
+                  {p.deletedAt ? (
+                    <Badge variant="destructive">已删除</Badge>
+                  ) : (
+                    <Badge variant={p.localPath ? "outline" : "secondary"}>
+                      {p.localPath ? "已克隆" : "未克隆"}
+                    </Badge>
+                  )}
                 </TableCell>
                 {isAdmin && (
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <ProjectDialog
-                        mode="edit"
-                        project={p}
-                        llmOptions={llmOptions}
-                        notifyOptions={notifyOptions}
-                        notifyConfigIds={notifyIdsByProject.get(p.id) ?? []}
-                        trigger={
-                          <Button variant="outline" size="sm">
-                            编辑
-                          </Button>
-                        }
-                      />
-                      <ManualReviewButton projectId={p.id} />
-                      <ProjectRowMenu projectId={p.id} />
+                      {p.deletedAt ? (
+                        <RestoreProjectDialog
+                          project={{
+                            id: p.id,
+                            name: p.name,
+                            authType: p.authType,
+                            platform: p.platform,
+                            apiBaseUrl: p.apiBaseUrl,
+                            defaultBranch: p.defaultBranch,
+                          }}
+                          llmOptions={llmOptions}
+                          notifyOptions={notifyOptions}
+                        />
+                      ) : (
+                        <>
+                          <ProjectDialog
+                            mode="edit"
+                            project={p}
+                            llmOptions={llmOptions}
+                            notifyOptions={notifyOptions}
+                            notifyConfigIds={notifyIdsByProject.get(p.id) ?? []}
+                            trigger={
+                              <Button variant="outline" size="sm">
+                                编辑
+                              </Button>
+                            }
+                          />
+                          <ManualReviewButton projectId={p.id} />
+                          <ProjectRowMenu projectId={p.id} />
+                        </>
+                      )}
                     </div>
                   </TableCell>
                 )}

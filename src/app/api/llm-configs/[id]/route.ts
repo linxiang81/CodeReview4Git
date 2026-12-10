@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { eq } from "drizzle-orm"
+import { and, eq, isNull } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
@@ -82,7 +82,13 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/llm-confi
   const { id } = await ctx.params
   const configId = Number(id)
   const db = getDb()
-  const referenced = db.select().from(projects).where(eq(projects.llmConfigId, configId)).get()
+  // 已归档（已删除）的项目不算引用：归档时 llmConfigId 已被清空，
+  // 这里再过滤一次做双保险，避免归档项目挡住配置删除。
+  const referenced = db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.llmConfigId, configId), isNull(projects.deletedAt)))
+    .get()
   if (referenced) {
     return NextResponse.json({ error: "该配置正被项目引用，无法删除" }, { status: 409 })
   }

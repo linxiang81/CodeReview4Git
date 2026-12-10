@@ -384,13 +384,46 @@ for (const cid of [notifyConfigId, sysNotifyConfigId]) {
   })
 }
 
+// 场景 8：删除项目后历史审核记录仍可查（归档式删除）
+// 必须放在通知配置清理之后：解绑通知配置要 PATCH 项目，项目已归档会被 409 拦下。
+if (realReview) {
+  const beforeDelete = (await fetchRecords(projectId)).length
+  const delRes = await fetch(`${SITE_URL}/api/projects/${projectId}`, {
+    method: "DELETE",
+    headers: { Cookie: cookie },
+  })
+  const delData = await delRes.json().catch(() => ({}))
+  check("删除项目成功（归档式）", delRes.ok && delData.ok !== false, delData.error ?? JSON.stringify(delData))
+
+  // 历史审核记录仍在库里
+  const afterDelete = await fetchRecords(projectId)
+  check("删除项目后审核记录仍在", afterDelete.length === beforeDelete, `${beforeDelete} → ${afterDelete.length}`)
+
+  // 报告详情页仍可访问（报告文件保留）
+  const reportRes2 = await fetch(`${SITE_URL}/reviews/${realReview.id}`, { headers: { Cookie: cookie } })
+  check("删除项目后报告详情页仍可访问", reportRes2.ok, String(reportRes2.status))
+
+  // 项目已归档 → 手工审核被拦下（409）
+  const manualAfterDel = await fetch(`${SITE_URL}/api/projects/${projectId}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ mode: "commit", toCommit: "a".repeat(40) }),
+  })
+  check("已删除项目禁止发起新审核", manualAfterDel.status === 409, String(manualAfterDel.status))
+
+  // 已删除项目带 deletedAt 标记
+  const projList = await (await fetch(`${SITE_URL}/api/projects`, { headers: { Cookie: cookie } })).json()
+  const archived = (projList.projects ?? []).find((p) => p.id === projectId)
+  check("已删除项目标记 deletedAt", !!archived?.deletedAt, JSON.stringify(archived?.deletedAt ?? null))
+}
+
 // 清理
 mockServer.close()
 if (!KEEP) {
   try {
     fs.rmSync(workdir, { recursive: true, force: true })
   } catch {}
-  console.log(`（站点项目 #${projectId} 与仓库 ${REPO_NAME} 保留，可在站点删除验证清理流程）`)
+  console.log(`（站点项目 #${projectId} 已归档删除，可在「项目管理 → 已删除」里查看与恢复；历史审核记录保留，仓库 ${REPO_NAME} 可手动清理）`)
 }
 
 const failed = results.filter((r) => !r.ok)

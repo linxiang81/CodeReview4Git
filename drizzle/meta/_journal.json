@@ -71,6 +71,13 @@
       "when": 1796282341822,
       "tag": "0009_add_review_commit_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796907814658,
+      "tag": "0010_nervous_magus",
+      "breakpoints": true
     }
   ]
 }

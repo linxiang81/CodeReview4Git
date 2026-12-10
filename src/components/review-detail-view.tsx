@@ -83,6 +83,7 @@ export async function ReviewDetailView({
       gitUrl: projects.gitUrl,
       platform: projects.platform,
       apiBaseUrl: projects.apiBaseUrl,
+      deletedAt: projects.deletedAt,
     })
     .from(projects)
     .where(eq(projects.id, record.projectId))
@@ -234,8 +235,15 @@ export async function ReviewDetailView({
           {record.reportPath && !detail && (
             <p className="text-sm text-muted-foreground">报告数据不可用</p>
           )}
-          {signedIn && (record.status === "failed" || record.status === "skipped") && (
-            <RetryButton recordId={record.id} refreshOnSuccess={commitPage} />
+          {signedIn &&
+            !project?.deletedAt &&
+            (record.status === "failed" || record.status === "skipped") && (
+              <RetryButton recordId={record.id} refreshOnSuccess={commitPage} />
+            )}
+          {project?.deletedAt && (
+            <p className="text-sm text-muted-foreground">
+              项目已删除（已归档）：历史审核记录与报告保留，但无法重试。
+            </p>
           )}
         </CardContent>
       </Card>

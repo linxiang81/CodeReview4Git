@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { desc, eq, sql } from "drizzle-orm"
+import { desc, eq, isNull, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { Badge } from "@/components/ui/badge"
@@ -18,7 +18,13 @@ export const dynamic = "force-dynamic"
 
 export default async function DashboardPage() {
   const db = getDb()
-  const projectCount = db.select({ c: sql<number>`count(*)` }).from(projects).get()?.c ?? 0
+  // 项目数只算未归档的（已删除的项目仍保留历史审核记录，但不再是「在管项目」）
+  const projectCount =
+    db
+      .select({ c: sql<number>`count(*)` })
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .get()?.c ?? 0
   const queuedCount =
     db
       .select({ c: sql<number>`count(*)` })

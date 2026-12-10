@@ -49,6 +49,8 @@ export const projects = sqliteTable("projects", {
   status: text("status", { enum: ["active", "disabled"] }).notNull().default("active"),
   localPath: text("local_path"),
   createdAt: text("created_at").notNull(),
+  /** 非空 = 已归档（删除但保留历史审核记录）；null = 正常项目 */
+  deletedAt: text("deleted_at"),
 })
 
 export const reviewRecords = sqliteTable("review_records", {

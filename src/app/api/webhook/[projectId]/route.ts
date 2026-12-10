@@ -19,6 +19,9 @@ export async function POST(
   if (!project) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 })
   }
+  if (project.deletedAt) {
+    return NextResponse.json({ error: "项目已删除" }, { status: 403 })
+  }
   if (project.status !== "active") {
     return NextResponse.json({ error: "项目已停用" }, { status: 403 })
   }

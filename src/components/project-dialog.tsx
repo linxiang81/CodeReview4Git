@@ -172,7 +172,9 @@ export function ProjectDialog({
     if (isCreate && createdId && !confirmDone) {
       const id = createdId
       setCreatedId(null)
-      void fetch(`/api/projects/${id}`, { method: "DELETE" }).then((res) => {
+      // 取消创建 → 彻底物理删除临时项目（不留归档行）。
+      // purge=1 会连同审核记录与报告文件一并删除。
+      void fetch(`/api/projects/${id}?purge=1`, { method: "DELETE" }).then((res) => {
         if (res.ok) {
           toast.info("已取消创建，临时项目已删除")
           router.refresh()

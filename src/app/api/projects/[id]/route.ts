@@ -2,12 +2,13 @@ import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
-import { projects, reviewRecords, pushEvents, projectNotifyConfigs } from "@/db/schema"
+import { projects } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { encryptSecret } from "@/lib/crypto"
 import { findMissingConfigIds, setProjectNotifyConfigs } from "@/lib/notification-configs"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
+import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -58,6 +59,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
+  if (project.deletedAt) {
+    return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+  }
   const { name, platform, apiBaseUrl, defaultBranch, authType, llmConfigId, notifyConfigIds, status, username, password, sshKey } = parsed.data
   if (notifyConfigIds !== undefined) {
     const missing = findMissingConfigIds(notifyConfigIds, db)
@@ -97,32 +101,41 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
 
-  // 注销平台 webhook（尽力而为）
-  let hookWarning: string | null = null
-  try {
-    const { unregisterWebhook } = await import("@/lib/platforms")
-    const r = await unregisterWebhook(project)
-    if (!r.ok) hookWarning = r.message
-  } catch (e) {
-    hookWarning = (e as Error).message
-  }
-
-  db.delete(reviewRecords).where(eq(reviewRecords.projectId, projectId)).run()
-  db.delete(pushEvents).where(eq(pushEvents.projectId, projectId)).run()
-  db.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
-  db.delete(projects).where(eq(projects.id, projectId)).run()
-
-  if (project.localPath) {
+  // purge=1：彻底物理删除（含历史审核记录与报告文件）。
+  // 仅供「取消创建」回滚使用，UI 的「删除」按钮不暴露这个入口。
+  const url = new URL(request.url)
+  if (url.searchParams.get("purge") === "1") {
+    // 先注销平台 webhook（用现有凭据）：项目行删掉后就再也注销不掉了，
+    // 平台侧的 hook 会一直往这里投递。
+    let hookWarning: string | null = null
     try {
-      fs.rmSync(project.localPath, { recursive: true, force: true })
+      const { unregisterWebhook } = await import("@/lib/platforms")
+      const hook = await unregisterWebhook(project)
+      if (!hook.ok) hookWarning = hook.message
     } catch (e) {
-      return NextResponse.json({
-        ok: true,
-        warning: `本地目录删除失败（可手动清理）: ${(e as Error).message}`,
-      })
+      hookWarning = (e as Error).message
     }
+    const { purgeProject } = await import("@/lib/project-deletion")
+    const result = purgeProject(projectId, db)
+    if (project.localPath) {
+      try {
+        fs.rmSync(project.localPath, { recursive: true, force: true })
+      } catch {
+        // 目录删不掉不影响数据一致性
+      }
+    }
+    return NextResponse.json({ ok: true, purged: true, hookWarning, ...result })
   }
-  return NextResponse.json({ ok: true, hookWarning })
+
+  // 默认：归档式删除 —— 保留历史审核记录，只清理凭据 / webhook / 本地克隆目录
+  const { archiveProject } = await import("@/lib/project-deletion")
+  const result = await archiveProject(projectId, db)
+  return NextResponse.json({
+    ok: true,
+    archived: result.archived,
+    hookWarning: result.hookWarning ?? null,
+    dirWarning: result.dirWarning ?? null,
+  })
 }
 
 export async function POST(request: Request, ctx: RouteContext<"/api/projects/[id]">) {
@@ -139,6 +152,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
+  if (project.deletedAt) {
+    return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+  }
   const creds = {
     authType: project.authType,
     usernameEnc: project.usernameEnc,

@@ -38,7 +38,12 @@ export function ProjectRowMenu({ projectId }: { projectId: number }) {
   }
 
   async function remove() {
-    if (!confirm("删除项目将同时删除本地克隆目录与审核记录，确定？")) return
+    if (
+      !confirm(
+        "删除项目将清理本地克隆目录与凭据、注销平台 webhook；历史审核记录与报告保留。确定？",
+      )
+    )
+      return
     setLoading("delete")
     try {
       const res = await fetch(`/api/projects/${projectId}`, { method: "DELETE" })

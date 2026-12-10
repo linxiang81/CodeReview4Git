@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { asc } from "drizzle-orm"
+import { asc, isNull } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
@@ -28,7 +28,12 @@ export async function GET() {
     .orderBy(asc(llmConfigs.id))
     .all()
   const usedIds = new Set(
-    db.select({ id: projects.llmConfigId }).from(projects).all().map((p) => p.id),
+    db
+      .select({ id: projects.llmConfigId })
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .all()
+      .map((p) => p.id),
   )
   return NextResponse.json({
     llmConfigs: rows.map((r) => ({ ...r, inUse: usedIds.has(r.id) })),

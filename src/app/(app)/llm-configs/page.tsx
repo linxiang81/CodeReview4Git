@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { asc, eq, sql } from "drizzle-orm"
+import { asc, isNull, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
@@ -49,6 +49,7 @@ export default async function LlmConfigsPage(props: {
     db
       .select({ id: projects.llmConfigId })
       .from(projects)
+      .where(isNull(projects.deletedAt))
       .all()
       .map((p) => p.id),
   )

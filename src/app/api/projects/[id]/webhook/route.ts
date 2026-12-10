@@ -4,6 +4,7 @@ import { getDb } from "@/db"
 import { projects } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { syncWebhookForProject, unregisterWebhook } from "@/lib/platforms"
+import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 
 export async function POST(request: Request, ctx: RouteContext<"/api/projects/[id]/webhook">) {
   try {
@@ -17,6 +18,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
+  if (project.deletedAt) {
+    return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+  }
 
   let body: { action?: string } = {}
   try {
@@ -46,11 +50,18 @@ export async function GET(request: Request, ctx: RouteContext<"/api/projects/[id
   const projectId = Number(id)
   const db = getDb()
   const project = db
-    .select({ webhookPlatformId: projects.webhookPlatformId, webhookSecret: projects.webhookSecret })
+    .select({
+      webhookPlatformId: projects.webhookPlatformId,
+      webhookSecret: projects.webhookSecret,
+      deletedAt: projects.deletedAt,
+    })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
+  if (project.deletedAt) {
+    return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+  }
   const { getBaseUrl } = await import("@/lib/settings")
   return NextResponse.json({
     registered: !!project.webhookPlatformId,

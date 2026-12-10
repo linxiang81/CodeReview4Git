@@ -4,6 +4,7 @@ import { z } from "zod"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
+import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 
 const createSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -30,6 +31,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   const db = getDb()
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 })
+  if (project.deletedAt) {
+    return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+  }
   if (!project.localPath) {
     return NextResponse.json({ error: "项目尚未克隆" }, { status: 400 })
   }

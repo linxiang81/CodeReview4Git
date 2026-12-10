@@ -147,6 +147,10 @@ async function processRecord(recordId: number) {
     markFailed(recordId, "关联项目不存在")
     return
   }
+  if (project.deletedAt) {
+    markFailed(recordId, "项目已删除")
+    return
+  }
   const dbNow = db
   dbNow.update(reviewRecords)
     .set({ status: "running", startedAt: nowIso() })

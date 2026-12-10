@@ -46,6 +46,14 @@ export async function POST(request: Request, ctx: RouteContext<"/api/reviews/[id
   if (record.status !== "failed" && record.status !== "skipped") {
     return NextResponse.json({ error: "仅失败/跳过的记录可重试" }, { status: 400 })
   }
+  // 项目已归档：重试必然失败（凭据与本地仓库都已清理），直接拦下
+  const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
+  if (!project) {
+    return NextResponse.json({ error: "关联项目不存在" }, { status: 400 })
+  }
+  if (project.deletedAt) {
+    return NextResponse.json({ error: "项目已删除，无法重试" }, { status: 400 })
+  }
   const inserted = db
     .insert(reviewRecords)
     .values({

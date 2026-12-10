@@ -152,8 +152,9 @@ export default async function ReviewsPage(props: {
     .map((r) => r.id)
   const queuePosition = new Map(queuedIds.map((id, idx) => [id, idx + 1]))
 
+  // 项目下拉**保留**已删除项目并标注：历史审核记录仍需按已删项目筛选
   const projectOptions = db
-    .select({ id: projects.id, name: projects.name })
+    .select({ id: projects.id, name: projects.name, deletedAt: projects.deletedAt })
     .from(projects)
     .orderBy(asc(projects.id))
     .all()
@@ -183,6 +184,7 @@ export default async function ReviewsPage(props: {
             {projectOptions.map((p) => (
               <option key={p.id} value={String(p.id)}>
                 {p.name}
+                {p.deletedAt ? "（已删除）" : ""}
               </option>
             ))}
           </select>

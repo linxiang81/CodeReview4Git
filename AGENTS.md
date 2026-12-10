@@ -126,6 +126,15 @@ docs/p0-findings.md   # 环境实测结论
   - **LLM 失效告警判据用结构化字段**（`OcrDiagnosis.llmFailure`），不要再用 `failure.startsWith("LLM")`：#105 网关 404 持续 11 秒、7/7 文件全失败，却因文案不以 "LLM" 开头而没发系统告警。`budget` 类（LLM 正常响应、工具轮次用尽）**不算** LLM 失效。
 - **`--timeout` 是每个子任务组的预算**，实际值 = 传入值 × effort 的 review rounds（medium=2），所以站点传 120 = 每组 240 分钟；app 层另有一道 `timeoutMin + 5` 分钟的硬杀（`taskkill /T /F`），硬杀后 OCR 的原子写不提交，报告会缺失并残留 `.ocr-out-*` 临时文件
 - **通知配置（notification_configs）**：可复用的钉钉/飞书机器人，一条 = 一个平台；`webhook_url_enc` 与 `secret_enc` 都加密存储且**不回显**（编辑时留空 = 保持不变，列表只给 host + 尾 6 位脱敏预览）。使用处是多选：`project_notify_configs`（项目 ↔ 配置）与 `system_notify_configs`（scope=`report`/`alert` ↔ 配置），**全不选 = 不通知**。停用（`enabled=0`）的配置仍要显示在选择列表里（标注「已停用」），只是发送时跳过——**不静默清空绑定**
+- **删除项目是「归档式删除」，不是物理删**（`src/lib/project-deletion.ts`）：
+  - **为什么不能物理删**：`review_records.project_id` / `push_events.project_id` → `projects(id)` 的外键是 `ON DELETE NO ACTION`（实测：库里有审核记录时 `DELETE FROM projects` 直接报 `FOREIGN KEY constraint failed`）。要保留历史审核结果就必须保留一行项目记录撑住外键
+  - **归档 = 清凭据 + 注销平台 webhook + 解绑通知配置 + 标 `deleted_at` + 删本地克隆目录**；保留审核记录、报告文件（`data/reviews/<id>.json`）、推送事件、项目名称与 gitUrl（历史列表要显示项目名、SHA 要能跳平台 commit 页）
+  - **顺序不可调换**：先用现有凭据注销 webhook，再清凭据。反了就再也注销不掉平台侧的 hook
+  - **无历史直接物理删行**（`review_records` 与 `push_events` 都没有）→ 不留归档痕迹，slug 立即可复用。这条同时覆盖了「取消创建」的回滚路径；**两条路径都会先注销平台 webhook、再删本地克隆目录**——项目行一旦删掉就再也注销不掉平台侧的 hook
+  - **`purge=1` 是彻底物理删除**（连历史与报告文件一起删），**只给「取消创建」回滚用**，UI 的「删除」按钮不暴露这个入口
+  - **恢复需要重新提供凭据**（归档时已清空）；恢复后必须补一次 `fetchProject`——`cloneProject` 在目录已存在时直接返回「已存在」而不更新远端，否则本地仓库停留在删除前的旧状态
+  - 已归档项目一律 409：PATCH / POST（clone·fetch·sync）/ branches / webhook / 手工审核；`/api/webhook/<id>` 收 push 返回 403；重试接口拦下（否则会造一条注定失败的记录）
+  - `worker.ts` 见 `project.deletedAt` 直接标失败（覆盖删除瞬间正在跑的记录）；归档时把 `queued` 记录标 `skipped`（否则 worker 拿 `localPath=null` 标失败，日志全是噪音）
 
 ## E2E 自测脚本
 
@@ -134,4 +143,4 @@ node scripts/e2e-gitea.mjs
 # 可用环境变量覆盖：GITEA_URL / GITEA_TOKEN / GITEA_USER / SITE_URL / SITE_ADMIN / SITE_PASS / E2E_REPO
 ```
 
-脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 站内报告页 → 通知内容 → 手动分支比较 → 代码提交手动推送。测试实例地址与凭据见 `docs/test-environments.md`；它会真的在 Gitea 上建仓并推送，只对测试实例使用。
+脚本覆盖：创建 Gitea 仓库 → 站点添加项目（自动克隆 + webhook 注册）→ 多场景推送（普通 / 合并 / 纯 gitlink）→ 队列审核 → 站内报告页 → 通知内容 → 手动分支比较 → 代码提交手动推送 → **删除项目后历史审核记录仍可查**（归档式删除）。测试实例地址与凭据见 `docs/test-environments.md`；它会真的在 Gitea 上建仓并推送，只对测试实例使用。
