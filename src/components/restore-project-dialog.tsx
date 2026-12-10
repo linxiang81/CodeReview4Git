@@ -26,6 +26,8 @@ export type RestoreProjectInfo = {
   platform: string
   apiBaseUrl: string | null
   defaultBranch: string | null
+  /** 归档时的连接名快照：连接可能已被删除，靠它提示用户「原来用的是哪条」 */
+  archivedConnectionName: string | null
 }
 
 /** 可选的 Git 连接 */
@@ -131,6 +133,19 @@ export function RestoreProjectDialog({
             <p className="text-xs text-muted-foreground">
               归档时连接已解绑，请重新选择一条连接（登录信息在「Git 连接」页面维护）。
             </p>
+            {project.archivedConnectionName && (
+              <p className="text-xs text-muted-foreground">
+                归档前使用的是
+                <span className="font-medium text-foreground">
+                  {project.archivedConnectionName}
+                </span>
+                （平台：{project.platform}
+                {project.archivedConnectionName &&
+                !connections.some((c) => c.name === project.archivedConnectionName) &&
+                "，该连接已删除"}
+                ）。请选择同一平台的连接，否则 webhook 会注册到错误的平台。
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="rp-llm">审核用 LLM 配置</Label>

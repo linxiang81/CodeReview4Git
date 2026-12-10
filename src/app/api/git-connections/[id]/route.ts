@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
 import { gitConnections } from "@/db/schema"
-import { requireAdmin, AuthError } from "@/lib/auth"
+import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
 import { decryptSecret, encryptSecret } from "@/lib/crypto"
 import {
   activeProjectsOf,
@@ -172,12 +172,26 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/git-connec
       return NextResponse.json({ error: `仓库验证失败: ${test.message}` }, { status: 400 })
     }
     updates.passwordEnc = encryptSecret(data.password)
+    updates.apiVerified = apiCheck.ok
   }
 
   if (Object.keys(updates).length > 0) {
+    updates.updatedAt = nowIso()
     db.update(gitConnections).set(updates).where(eq(gitConnections.id, connectionId)).run()
   }
-  return NextResponse.json({ ok: true })
+
+  // 改地址时说明对已有项目的影响：项目保存的是自己的副本，**不会回写**，
+  // 所以它们仍用旧地址注册 webhook。不提示的话用户会以为「改了地址就生效」。
+  let affected: { id: number; name: string }[] = []
+  if (apiBaseUrlChanged) {
+    affected = activeProjectsOf(connectionId, db)
+  }
+  return NextResponse.json({
+    ok: true,
+    apiBaseUrlChanged,
+    affectedProjects: affected.map((p) => p.name),
+    affectedProjectCount: affected.length,
+  })
 }
 
 /**

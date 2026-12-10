@@ -33,7 +33,9 @@ export async function GET() {
       // 凭据不回显，只给脱敏预览
       passwordPreview: previewPassword(r.passwordEnc),
       enabled: r.enabled,
+      apiVerified: r.apiVerified,
       createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
       activeProjectCount: r.activeProjectCount,
       archivedProjectCount: r.archivedProjectCount,
     })),
@@ -148,6 +150,9 @@ export async function POST(request: Request) {
       usernameEnc: data.username ? encryptSecret(data.username) : null,
       passwordEnc: encryptSecret(data.password),
       enabled: data.enabled,
+      // 平台 API 能否接受这份凭据：账号密码型凭据为 false（正常，克隆不受影响），
+      // 列表页据此提示「webhook 需手工配置」。
+      apiVerified: apiCheck.ok,
       createdAt: nowIso(),
     })
     .run()

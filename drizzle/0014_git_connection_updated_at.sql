@@ -1,0 +1,1 @@
+ALTER TABLE `git_connections` ADD `updated_at` text;

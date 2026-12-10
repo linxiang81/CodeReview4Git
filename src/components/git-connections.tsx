@@ -273,6 +273,12 @@ export function EditGitConnectionButton({ connection }: { connection: EditableGi
       }
       setOpen(false)
       toast.success("Git 连接已保存")
+      // 改 API 地址不回写已有项目（项目各存自己的副本）——必须提示，否则用户以为改了就生效
+      if (data.apiBaseUrlChanged && data.affectedProjectCount > 0) {
+        toast.warning("地址修改仅对新项目生效", {
+          description: `已有 ${data.affectedProjectCount} 个项目仍用原地址：${(data.affectedProjects || []).join("、")}`,
+        })
+      }
       router.refresh()
     } catch (err) {
       console.error("[git-connection] 保存失败", err)

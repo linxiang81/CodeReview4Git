@@ -59,6 +59,7 @@ export default async function ProjectsPage(props: {
       apiBaseUrl: projects.apiBaseUrl,
       defaultBranch: projects.defaultBranch,
       gitConnectionId: projects.gitConnectionId,
+      archivedConnectionName: projects.archivedConnectionName,
       status: projects.status,
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
@@ -249,6 +250,7 @@ export default async function ProjectsPage(props: {
                             platform: p.platform,
                             apiBaseUrl: p.apiBaseUrl,
                             defaultBranch: p.defaultBranch,
+                            archivedConnectionName: p.archivedConnectionName,
                           }}
                           llmOptions={llmOptions}
                           notifyOptions={notifyOptions}

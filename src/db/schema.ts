@@ -47,7 +47,27 @@ export const gitConnections = sqliteTable("git_connections", {
   passwordEnc: text("password_enc").notNull(),
   /** false = 拒跑新审核任务（软下线）；停用的连接仍出现在项目下拉里 */
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /**
+   * 平台 API 是否可用（凭据能被平台 API 接受）。
+   *
+   * 为什么单独记一个字段：账号密码型凭据对平台 API 一律 401（各平台的
+   * 认证头都只认 token），但它能正常 clone——这是**正常状态**而非错误。
+   * 记下来是为了让列表页能显式区分「凭据是 token（webhook 可自动注册）」
+   * 与「凭据是密码（webhook 需手工配置）」，避免用户等到 webhook 注册
+   * 失败才发现。
+   *
+   * null = 尚未探测过。
+   */
+  apiVerified: integer("api_verified", { mode: "boolean" }),
   createdAt: text("created_at").notNull(),
+  /**
+   * 最后修改时间。
+   *
+   * 用途：并发编辑的可观测性。两个管理员同时改同一条连接时，
+   * 光看最终值无法判断是谁改的；有了它至少能看出最后写入的时间，
+   * 排查「我改的怎么没生效」有据可查。
+   */
+  updatedAt: text("updated_at"),
 })
 
 export const projects = sqliteTable("projects", {
@@ -71,6 +91,8 @@ export const projects = sqliteTable("projects", {
    */
   platform: text("platform", { enum: ["gitea", "gitlab", "github"] }).notNull().default("gitea"),
   apiBaseUrl: text("api_base_url"),
+  /** 归档时的连接名快照：连接被删后，恢复弹窗仍能告诉用户「原来用的是哪条连接」 */
+  archivedConnectionName: text("archived_connection_name"),
   defaultBranch: text("default_branch"),
   webhookSecret: text("webhook_secret"),
   webhookPlatformId: integer("webhook_platform_id"),

@@ -139,12 +139,17 @@ docs/p0-findings.md   # 环境实测结论
 - **Git 连接（git_connections）**：Git 平台的登录信息统一存在 `git_connections` 表，`projects` 只留 `git_connection_id` 外键。关键约定：
   - **凭据只有一处**：`projects` 上不再有 `username_enc` / `password_enc` / `ssh_key_enc` 三列（迁移 0012 已删）。任何代码若从项目行取凭据都是错的，一律走 `resolveProjectCreds()`
   - **平台与 API 地址是「冗余副本」**：`projects.platform` / `projects.api_base_url` 是建项目时从连接复制的一份，**不回写**。原因：连接被删 / 被改都不应让历史审核记录的 commit 链接与 webhook 验签错位（入站验签读的是项目自己的副本）
-  - **API 地址的运行时来源是连接**：`platforms.ts` 的 `normalizeApiBase(project, connection)` 优先取连接的地址——地址填错时（子路径部署尤其易错）要能改连接来修正，而项目副本只作连接被删后的兜底
+  - **API 地址的运行时来源是项目副本**：`platforms.ts` 的 `normalizeApiBase(project, connection)` **优先取项目副本**——项目副本 = 该项目 webhook 实际注册在哪个地址，注销必须打到当初注册的地址（打到别的地址会 DELETE 不存在的 hook，平台侧残留持续投递的孤儿 hook）。连接的地址是次选，只在项目副本为空时兜底
+  - **改连接的 API 地址不回写已有项目**：PATCH 返回 `apiBaseUrlChanged` + `affectedProjects`，前端必须提示「地址修改仅对新项目生效，已有 N 个项目仍用原地址」。静默改地址会让用户以为改了就生效
   - **host 匹配**：`hostOf()` 用 `new URL().host`，**端口参与比较**、userinfo 被 `URL` 自动剥离。匹配到**唯一**连接才自动切换；0 个或多个都不自动切（用户手动选过则本次弹窗内不再自动切）
   - **删连接**：有 active 项目引用 → 409 拦下（凭据是运行期刚需，静默让一批项目集体失败是最糟体验）；只被归档项目引用 → 允许删，`ON DELETE SET NULL` 自动置空
   - **停用连接** = 拒跑新审核任务（worker 标失败「Git 连接已停用」），项目自身 `status` 不变，列表加「连接已停用」标
   - `resolveProjectCreds()` **必须区分三种状态**：`ok` / `unbound`（未绑定或连接已删 → 配置问题）/ `decrypt_failed`（`CRED_MASTER_KEY` 换过 → 环境问题）。合并成一个 null 会让排查走错方向
-- **迁移 0011/0012 的守卫**：0011 里有一条「条件插入 + NOT NULL 冲突」的哨兵——若存在「未归档但无 HTTPS 凭据」的项目（SSH 项目或异常行），它们的 `ssh_key_enc` 会在 0012 被删且无法回填，属不可逆丢失，故**强制中止整次迁移并回滚**（drizzle 把所有迁移放在同一事务里）。原始报错 `NOT NULL constraint failed: git_connections.password_enc` 由 `src/db/migrate.ts` 的 `translateMigrationError()` 翻译成可读提示。**别把这条守卫删掉**——它挡的是「删列前没确认数据前提」这个不可逆操作
+  - **凭据验证必须双验**：平台 API「当前用户」端点验凭据 + `ls-remote` 验仓库可达。只靠 ls-remote 会被公开仓库骗过（实测 Gitea 公开仓库用错误 token 甚至无凭据都能 ls-remote 成功，exit 0）
+  - **API 验据 401/403 不阻断**（`verifyApiCredentials` 的 `fatal=false`）：账号密码型凭据对平台 API 一律 401（各平台认证头都只认 token），但能正常 clone。当成拒绝会让本来能用的凭据建不了连接。结果记进 `git_connections.api_verified` 字段，列表页显示「平台 API：可用/不可用」
+  - **连接停用要在 webhook 入口就拦**：`/api/webhook/[projectId]` 检查连接的 `enabled`，返回 403。否则每个 push 都会建一条审核记录、再被 worker 标成失败，记录列表里全是无意义的失败条目
+- **迁移 0011/0012 的守卫**：0011 里有一条「条件插入 + NOT NULL 冲突」的哨兵——条件是「存在未归档且（`password_enc` 为空 或 `ssh_key_enc` 非空）的项目」。这类项目的凭据无法进连接表（连接表只接受 HTTPS 凭据），`ssh_key_enc` 会在 0012 被删掉，属**不可逆丢失**，故强制中止整次迁移并回滚（drizzle 把所有迁移放在同一事务里）。守卫条件必须覆盖 0012 的删列范围，只查 `password_enc IS NULL` 会漏掉「HTTPS 与 SSH 凭据同时存在」的混合行。原始报错 `NOT NULL constraint failed: git_connections.password_enc` 由 `src/db/migrate.ts` 的 `translateMigrationError()` 翻译成可读提示。**别把这条守卫删掉**——它挡的是「删列前没确认数据前提」这个不可逆操作
+- **0011 的 origin 推导表达式**：从 `git_url` 推 `api_base_url`（剥 userinfo、不含子路径）。userinfo 的处理要特别注意位置换算——`instr(substr(...), '@')` 返回的是 **authority 内的相对位置**，不能直接当原串的绝对位置传给外层 `substr`（实测会把 `https://user:pw@host/o/r.git` 推成 `https://t`）。`tests/db/git-connections-migration.test.ts` 覆盖了 7 种 URL 形态，改这个表达式前先跑那个测试
 - **SSH 支持已完全移除**：`git.ts` 无 ssh 分支、`commit-links.ts` 无 ssh 回退分支（`resolveCommitLinkTarget` 只从 http(s) gitUrl 推导）、项目弹窗无 SSH 选项。生产库确认无 SSH 项目
 
 ## E2E 自测脚本

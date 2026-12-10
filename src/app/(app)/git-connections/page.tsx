@@ -62,6 +62,7 @@ export default async function GitConnectionsPage(props: {
               <TableHead>用户名</TableHead>
               <TableHead>凭据</TableHead>
               <TableHead>引用项目</TableHead>
+              <TableHead>平台 API</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
@@ -69,7 +70,7 @@ export default async function GitConnectionsPage(props: {
           <TableBody>
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
+                <TableCell colSpan={10} className="text-center text-muted-foreground">
                   暂无 Git 连接
                 </TableCell>
               </TableRow>
@@ -86,6 +87,17 @@ export default async function GitConnectionsPage(props: {
                   {c.activeProjectCount}
                   {c.archivedProjectCount > 0 && (
                     <span className="text-muted-foreground">（+{c.archivedProjectCount} 已删除）</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {c.apiVerified === null ? (
+                    <span className="text-xs text-muted-foreground">未探测</span>
+                  ) : c.apiVerified ? (
+                    <Badge variant="outline">可用</Badge>
+                  ) : (
+                    <Badge variant="secondary" title="凭据不是 Access Token，无法自动注册 webhook；克隆不受影响">
+                      不可用
+                    </Badge>
                   )}
                 </TableCell>
                 <TableCell>

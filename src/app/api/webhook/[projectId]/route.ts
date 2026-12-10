@@ -4,6 +4,7 @@ import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { parsePushPayload, verifySignature, isZeroSha } from "@/lib/webhook-adapters"
+import { getConnection } from "@/lib/git-connections"
 
 export const dynamic = "force-dynamic"
 
@@ -24,6 +25,16 @@ export async function POST(
   }
   if (project.status !== "active") {
     return NextResponse.json({ error: "项目已停用" }, { status: 403 })
+  }
+  // Git 连接已停用 → 同样拒收 push。
+  //
+  // 不在这里拦的话，每个 push 都会建一条审核记录，worker 再因「连接已停用」
+  // 把它标成失败——审核记录列表里全是无意义的失败条目。
+  if (project.gitConnectionId) {
+    const conn = getConnection(project.gitConnectionId)
+    if (conn && !conn.enabled) {
+      return NextResponse.json({ error: "Git 连接已停用" }, { status: 403 })
+    }
   }
   const tokenFromUrl = new URL(request.url).searchParams.get("secret")
   const providedSecret = tokenFromUrl ?? ""

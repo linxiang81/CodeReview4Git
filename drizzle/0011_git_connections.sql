@@ -19,15 +19,24 @@ UPDATE `projects` SET `api_base_url` = CASE
   WHEN `git_url` LIKE 'http://%' OR `git_url` LIKE 'https://%' THEN
     substr(`git_url`, 1, instr(`git_url`, '://') + 2) ||
     CASE
-      WHEN instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') = 0
-        THEN CASE WHEN instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@') = 0
-                  THEN substr(`git_url`, instr(`git_url`, '://') + 3)
-                  ELSE substr(substr(`git_url`, instr(`git_url`, '://') + 3), instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@') + 1)
-             END
+      WHEN instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@') = 0
+        THEN CASE
+          WHEN instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') = 0
+            THEN substr(`git_url`, instr(`git_url`, '://') + 3)
+            ELSE substr(`git_url`, instr(`git_url`, '://') + 3, instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1)
+         END
       ELSE
-        CASE WHEN instr(substr(substr(`git_url`, instr(`git_url`, '://') + 3), 1, instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1), '@') = 0
-             THEN substr(substr(`git_url`, instr(`git_url`, '://') + 3), 1, instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1)
-             ELSE substr(substr(substr(`git_url`, instr(`git_url`, '://') + 3), instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1), instr(substr(substr(`git_url`, instr(`git_url`, '://') + 3), 1, instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1), '@') + 1)
+        -- 有 userinfo：host = authority 中 '@' 之后的部分。
+        -- 位置换算：authority 起点 = instr('://')+3；'@' 在 authority 内的位置 = at；
+        --          host 起点 = 起点 + at；host 长度 = authority 长度 - at。
+        CASE
+          WHEN instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') = 0
+            THEN substr(`git_url`, instr(`git_url`, '://') + 3 + instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@'), length(`git_url`))
+          ELSE substr(
+                 `git_url`,
+                 instr(`git_url`, '://') + 3 + instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@'),
+                 instr(substr(`git_url`, instr(`git_url`, '://') + 3), '/') - 1 - instr(substr(`git_url`, instr(`git_url`, '://') + 3), '@')
+               )
         END
     END
   ELSE ''

@@ -99,11 +99,16 @@ export async function archiveProject(
   // 凭据现在只存在 git_connections 一处（projects 上不再有密文列），
   // 所以「清凭据」= 把 git_connection_id 置 NULL。
   //
+  // 连接名留一份快照：连接被删后，恢复弹窗仍能告诉用户「原来用的是哪条连接」，
+  // 否则用户只能凭印象重选——选错平台会让 webhook 注册到错误的平台。
+  //
   // 顺序仍不可调换：必须先用现有凭据注销 webhook（第 1 步），再解绑连接——
   // 反了就再也注销不掉平台侧的 hook。
+  const conn = project.gitConnectionId ? getConnection(project.gitConnectionId, db) : null
   db.update(projects)
     .set({
       gitConnectionId: null,
+      archivedConnectionName: conn?.name ?? null,
       webhookSecret: null,
       webhookPlatformId: hookId,
       llmConfigId: null,
@@ -225,6 +230,7 @@ export async function restoreProject(
   // 平台与 API 地址跟随连接（项目侧是只读副本，恢复时重新对齐一次）
   updates.platform = connection.platform
   updates.apiBaseUrl = connection.apiBaseUrl
+  updates.archivedConnectionName = null
   if (input.llmConfigId !== undefined) updates.llmConfigId = input.llmConfigId
 
   // 旧的 webhook secret 已随归档作废，重新生成

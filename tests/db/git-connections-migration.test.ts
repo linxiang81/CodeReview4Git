@@ -211,6 +211,25 @@ INSERT INTO push_events (project_id) VALUES (1);
     db.close()
   })
 
+  it("带 userinfo 的 git_url 推导 origin 时剥掉凭据（两种路径形态）", () => {
+    const db = makeLegacyDb()
+    db.exec(
+      "INSERT INTO projects (name,slug,git_url,auth_type,username_enc,password_enc,platform,api_base_url,created_at) VALUES " +
+        "('带路径','w1','https://user:pw@git.example.com/o/r.git','https','u','p','gitea',NULL,'t')," +
+        "('无路径','w2','https://user:pw@git.example.com','https','u','p','gitea',NULL,'t')",
+    )
+    applyMigrations(db)
+
+    const rows = db
+      .prepare("SELECT name, api_base_url FROM projects ORDER BY id")
+      .all() as { name: string; api_base_url: string | null }[]
+    // 凭据绝不能进 api_base_url（那列是明文展示的）
+    expect(rows[0].api_base_url).toBe("https://git.example.com")
+    expect(rows[1].api_base_url).toBe("https://git.example.com")
+    expect(JSON.stringify(rows)).not.toContain("pw")
+    db.close()
+  })
+
   it("删除 projects 的旧凭据列，且历史审核记录 / 推送事件不受影响", () => {
     const db = makeLegacyDb()
     seed(db)
