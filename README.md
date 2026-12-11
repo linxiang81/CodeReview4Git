@@ -113,7 +113,7 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 
 - `record`：审核记录整行（不含服务器本地的报告路径、内部 LLM 配置 id 与作者姓名/邮箱类字段 `mainAuthorName` / `mainAuthorEmail` / `authorsJson` / `latestCommitterName`），状态看 `record.status`
 - `project`：只含 `{id, name}`
-- `output`：OCR 报告原文 JSON（全量；其中 provider 名 `site-llm-<内部 LLM 配置 id>` 已掩码为 `site-llm`，避免经 `llm.provider` 等字段泄漏内部 id）
+- `output`：OCR 报告精简 JSON，只保留 `status` / `message` / `comments` / `session_id` 与 `manifest.coverage`（已选/完成/失败/被排除文件明细，`manifest` 其余子字段已删）；`llm` / `summary` / `tool_calls` / `groups` 等诊断统计字段已剔除，残留字符串中的 `site-llm-<id>` provider 名掩码为 `site-llm`
 - `message`：英文状态词——`pending`（排队中）/ `running`（审核中）/ `failed` / `skipped` / `report_unavailable`（成功但报告文件不可读）；报告可用时为 `null`
 
 取该 SHA 对应的最新审核记录（按记录 ID），包含排队中、审核中、失败和跳过等状态，同时支持手动提交审核的完整 SHA。

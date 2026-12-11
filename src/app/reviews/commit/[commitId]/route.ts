@@ -68,6 +68,30 @@ function sanitizeReportProvider(value: unknown): unknown {
   return value
 }
 
+/**
+ * 精简报告：删顶层诊断/统计字段，只留 code review 消费需要的内容；
+ * manifest 只保留 coverage 一个子字段（仍在原位置，其余 execution /
+ * repository / input 等子字段删除）——已选/完成/失败/被排除的文件明细
+ * 只在此处，删后 record.errorMessage 只剩计数与分类名。
+ * 掩码在精简前对全文做（provider 名等同理）。
+ */
+const STRIPPED_OUTPUT_FIELDS = ["llm", "summary", "tool_calls", "groups", "manifest"]
+
+function sanitizeReportOutput(value: unknown): unknown {
+  const masked = sanitizeReportProvider(value)
+  if (!masked || typeof masked !== "object" || Array.isArray(masked)) return masked
+  const rec = masked as Record<string, unknown>
+  const manifest = rec.manifest
+  const coverage =
+    manifest && typeof manifest === "object" && !Array.isArray(manifest)
+      ? (manifest as Record<string, unknown>).coverage
+      : undefined
+  const out: Record<string, unknown> = { ...rec }
+  for (const key of STRIPPED_OUTPUT_FIELDS) delete out[key]
+  if (coverage !== undefined) out.manifest = { coverage }
+  return out
+}
+
 function stripInternalFields(record: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = { ...record }
   delete safe.reportPath
@@ -111,8 +135,8 @@ export async function GET(request: Request, ctx: RouteContext<"/reviews/commit/[
     }
 
     // 报告文件缺失/损坏/非对象时 output 为 null（共享读取：异步、限大小、校验路径与对象，失败留日志）；
-    // 并掩码报告里的 site-llm-<llmConfigId> provider 名（见 stripInternalFields 注释）
-    const output = sanitizeReportProvider(await readReportOutput(record.reportPath))
+    // 并精简为 code review 所需字段、掩码残留的 site-llm-<id>（见 sanitizeReportOutput）
+    const output = sanitizeReportOutput(await readReportOutput(record.reportPath))
 
     const project = getDb()
       .select({ id: projects.id, name: projects.name })

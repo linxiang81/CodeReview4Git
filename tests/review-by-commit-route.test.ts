@@ -137,14 +137,26 @@ it("returns pending with Retry-After for a queued record", async () => {
   }
 })
 
-it("masks site-llm-<id> in the report output and record error text, keeping the report usable", async () => {
+it("strips diagnostic output fields, keeps only coverage under manifest, and masks site-llm-<id> in retained text", async () => {
   const { sqlite, db, project, createdAt, sha } = makeDb()
   try {
     const reportPath = path.join(reviewsDir, "report-success.json")
+    const coverage = {
+      selected: [{ path: "src/a.ts" }],
+      completed: [{ path: "src/a.ts" }],
+      failed: [{ path: "src/b.ts", classification: "timeout" }],
+      excluded: [{ path: "README.md", exclude_reason: "unsupported_ext" }],
+    }
     fs.writeFileSync(reportPath, JSON.stringify({
+      status: "complete",
+      message: "Review complete",
       llm: { provider: "site-llm-7", model: "group/code-review" },
-      manifest: { execution: { provider: "site-llm-7" } },
+      summary: { files_reviewed: 1, comments: 1, total_tokens: 12345 },
+      tool_calls: { total: 3 },
+      groups: [{ label: "small change set", files: ["src/a.ts"] }],
+      manifest: { execution: { provider: "site-llm-7" }, coverage },
       comments: [{ content: "provider site-llm-7 failed" }],
+      session_id: "sess-1",
     }))
     insertReview(db, project.id, createdAt, sha, {
       reportPath,
@@ -156,18 +168,46 @@ it("masks site-llm-<id> in the report output and record error text, keeping the 
     const body = (await res.json()) as {
       record: Record<string, unknown>
       output: {
-        llm: { provider: string; model: string }
-        manifest: { execution: { provider: string } }
+        status: string
         comments: { content: string }[]
+        manifest: { coverage: typeof coverage }
+        session_id: string
       } | null
       message: string | null
     }
     expect(body.message).toBeNull()
-    expect(body.output?.llm).toEqual({ provider: "site-llm", model: "group/code-review" })
-    expect(body.output?.manifest.execution.provider).toBe("site-llm")
+    for (const key of ["llm", "summary", "tool_calls", "groups"]) {
+      expect(body.output).not.toHaveProperty(key)
+    }
+    expect(body.output?.manifest).toEqual({ coverage })
+    expect(body.output).not.toHaveProperty("coverage")
+    expect(body.output?.status).toBe("complete")
+    expect(body.output?.session_id).toBe("sess-1")
     expect(body.output?.comments[0]?.content).toBe("provider site-llm failed")
     expect(body.record.errorMessage).toBe('provider "site-llm" is not configured')
     expect(JSON.stringify(body)).not.toContain("site-llm-7")
+    expect(JSON.stringify(body)).not.toContain("files_reviewed")
+  } finally {
+    sqlite.close()
+  }
+})
+
+it("omits coverage when the report has no manifest", async () => {
+  const { sqlite, db, project, createdAt, sha } = makeDb()
+  try {
+    const reportPath = path.join(reviewsDir, "report-no-manifest.json")
+    fs.writeFileSync(reportPath, JSON.stringify({
+      status: "complete",
+      comments: [{ content: "finding" }],
+    }))
+    insertReview(db, project.id, createdAt, sha, { reportPath })
+    const res = await callGet(sha)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { output: Record<string, unknown> | null; message: string | null }
+    expect(body.message).toBeNull()
+    expect(body.output).not.toHaveProperty("coverage")
+    expect(body.output).not.toHaveProperty("manifest")
+    expect(body.output?.comments).toEqual([{ content: "finding" }])
   } finally {
     sqlite.close()
   }
