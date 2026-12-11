@@ -111,7 +111,7 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 
 该地址返回 `application/json`（不再渲染页面），响应结构为 `{record, project, output, message}`：
 
-- `record`：审核记录整行（不含服务器本地的报告路径与内部 LLM 配置 id），状态看 `record.status`
+- `record`：审核记录整行（不含服务器本地的报告路径、内部 LLM 配置 id 与作者姓名/邮箱类字段 `mainAuthorName` / `mainAuthorEmail` / `authorsJson` / `latestCommitterName`），状态看 `record.status`
 - `project`：只含 `{id, name}`
 - `output`：OCR 报告原文 JSON（全量）
 - `message`：英文状态词——`pending`（排队中）/ `running`（审核中）/ `failed` / `skipped` / `report_unavailable`（成功但报告文件不可读）；报告可用时为 `null`

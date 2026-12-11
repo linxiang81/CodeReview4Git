@@ -36,7 +36,11 @@ const RETRY_AFTER = "120"
 const NO_CACHE = "private, no-cache, no-store, max-age=0, must-revalidate"
 
 /**
- * 不外泄的字段：服务器本地绝对路径与内部 LLM 配置 id。
+ * 不外泄的字段：服务器本地绝对路径、内部 LLM 配置 id，以及作者姓名/邮箱类字段。
+ *
+ * 作者类字段含 mainAuthorName / mainAuthorEmail / authorsJson（各作者姓名与邮箱的 JSON）
+ * 与 latestCommitterName；本地址可匿名查看，故一律剔除。字段名实际为 authorsJson
+ * （复数），同时删 authorJson 以防命名漂移时漏出。
  *
  * 用 delete 而不是解构剔除：解构出的未使用变量会被 eslint 的
  * no-unused-vars 报出来（该规则默认 ignoreRestSiblings=false）。
@@ -45,6 +49,11 @@ function stripInternalFields(record: Record<string, unknown>): Record<string, un
   const safe: Record<string, unknown> = { ...record }
   delete safe.reportPath
   delete safe.llmConfigId
+  delete safe.mainAuthorName
+  delete safe.mainAuthorEmail
+  delete safe.authorsJson
+  delete safe.authorJson
+  delete safe.latestCommitterName
   return safe
 }
 

@@ -157,7 +157,7 @@ docs/p0-findings.md   # 环境实测结论
   - **为什么必须是 route.ts**：Next 不允许同一路由段同时有 `page.tsx` 与 `route.ts`（`node_modules/next/dist/docs/01-app/01-getting-started/15-route-handlers.md`）。要「同址、彻底不渲染、只出 JSON」只有删掉 page.tsx 换 route.ts 这一条路
   - **鉴权沿用 `requireReviewViewAccess()`，一行不改**：它内部 `redirect("/login")` 抛的 `NEXT_REDIRECT` 会被 Route Handler 的 `handleHandlerError`（`node_modules/next/dist/server/route-modules/app-route/module.js`）转成 **307 + Location**。实测：无会话且未开匿名查看 → 307 `/login`；`mustChangePassword` → 307 `/change-password`。**不要**为了「返回 401 JSON」去改这个函数——那是全站共用的
   - **必须显式写 `Cache-Control`**：Route Handler 默认**不带** Cache-Control，而旧的 SSR 页面带的是 `private, no-cache, no-store, max-age=0, must-revalidate`。不补的话，反代可能把「未登记」的 404 缓存住——而 README 文档化的轮询语义恰恰依赖同一地址从 404 变成 200。三条返回路径（200 / invalid / not_found）都要带
-  - **`record` 只剔除 `reportPath`（服务器本地绝对路径）与 `llmConfigId`（内部 id）**，其余原样保留（含 `errorMessage` / `skipReason` / `mainAuthorEmail`）。旧页面本来就把这些显示给人看，改成 JSON 不改变暴露面。`project` 只给 `{id, name}`
+  - **`record` 剔除 `reportPath`（服务器本地绝对路径）、`llmConfigId`（内部 id）与作者姓名/邮箱类字段 `mainAuthorName` / `mainAuthorEmail` / `authorsJson` / `latestCommitterName`**，其余原样保留（含 `errorMessage` / `skipReason`）。本地址可匿名查看，作者信息不外泄；字段名实际为 `authorsJson`（复数），代码里同时删 `authorJson` 防命名漂移。`project` 只给 `{id, name}`
   - **用 delete 剔除字段而不是解构**：解构出的未使用变量会被 eslint 的 `no-unused-vars` 报出来（该规则默认 `ignoreRestSiblings=false`）
   - **`RouteContext<"/reviews/commit/[commitId]">` 的类型由 Next 生成**：新加路由后 `npx tsc --noEmit` 会报 `Cannot find name 'RouteContext'`（连同其它路由一起报），需先跑一次 `next build` 让 `.next/types/routes.d.ts` 收录该路径
   - `ReviewDetailView` 的 `commitPage` prop 现在没有调用方传 `true`（唯一使用者是已删的 commit 页面）——**刻意不清理**，如需清理单独提一次死代码整理
