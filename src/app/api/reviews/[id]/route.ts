@@ -3,9 +3,7 @@ import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { requireUser, AuthError, nowIso } from "@/lib/auth"
-import { getReviewsDir } from "@/lib/data-dir"
-import path from "node:path"
-import fs from "node:fs"
+import { readReportOutput } from "@/lib/report-output"
 
 export async function GET(request: Request, ctx: RouteContext<"/api/reviews/[id]">) {
   try {
@@ -20,14 +18,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/reviews/[id]
   const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
   if (!record) return NextResponse.json({ error: "记录不存在" }, { status: 404 })
   const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
-  let output: unknown = null
-  if (record.reportPath && fs.existsSync(record.reportPath)) {
-    try {
-      output = JSON.parse(fs.readFileSync(record.reportPath, "utf8"))
-    } catch {
-      output = null
-    }
-  }
+  const output = await readReportOutput(record.reportPath)
   return NextResponse.json({ record, project, output })
 }
 

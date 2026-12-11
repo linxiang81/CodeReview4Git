@@ -22,7 +22,6 @@ import { RetryButton } from "@/components/retry-button"
 import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
 import { readFile } from "node:fs/promises"
-import Link from "next/link"
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
@@ -150,9 +149,11 @@ export async function ReviewDetailView({
           {statusLabel[record.status] ?? record.status}
         </Badge>
         {commitHref && (
-          <Link href={commitHref} prefetch={false} className="ml-3 text-sm font-normal text-primary underline">
+          // commitHref 指向返回 JSON 的 Route Handler，须用原生 a 标签新开（参考 RefCell），
+          // 不能用 next/link 做 SPA 导航（会按 RSC 载荷请求该路径、拿不到 JSON 页面）
+          <a href={commitHref} target="_blank" rel="noopener noreferrer" className="ml-3 text-sm font-normal text-primary underline">
             按提交查看(JSON)
-          </Link>
+          </a>
         )}
       </h1>
       <Card>

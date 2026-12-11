@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server"
-import fs from "node:fs"
 import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects } from "@/db/schema"
@@ -8,6 +7,7 @@ import {
   isFullCommitSha,
   requireReviewViewAccess,
 } from "@/lib/review-detail-access"
+import { readReportOutput } from "@/lib/report-output"
 
 /**
  * 按完整提交 SHA 查询审核记录，返回 JSON（不再渲染页面）。
@@ -42,9 +42,32 @@ const NO_CACHE = "private, no-cache, no-store, max-age=0, must-revalidate"
  * 与 latestCommitterName；本地址可匿名查看，故一律剔除。字段名实际为 authorsJson
  * （复数），同时删 authorJson 以防命名漂移时漏出。
  *
+ * provider 名掩码：报告 JSON 里的 llm.provider / manifest.execution.provider 等
+ * 记录的是 site-llm-<llmConfigId>（worker 以 --provider 传入），只删 llmConfigId
+ * 而原样返回 output 等于把刚删掉的内部 id 后缀重新泄给调用方，故对 output 全文
+ * 及 record 的 errorMessage / skipReason 中的 site-llm-<id> 一并掩为 site-llm。
+ *
  * 用 delete 而不是解构剔除：解构出的未使用变量会被 eslint 的
  * no-unused-vars 报出来（该规则默认 ignoreRestSiblings=false）。
  */
+const SITE_LLM_PROVIDER_RE = /site-llm-\d+/g
+
+function maskSiteLlmProvider(text: string): string {
+  return text.replace(SITE_LLM_PROVIDER_RE, "site-llm")
+}
+
+/** 递归掩码报告 JSON 所有字符串里的 site-llm-<id>（含嵌套的 retry_report 等） */
+function sanitizeReportProvider(value: unknown): unknown {
+  if (typeof value === "string") return maskSiteLlmProvider(value)
+  if (Array.isArray(value)) return value.map(sanitizeReportProvider)
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) out[k] = sanitizeReportProvider(v)
+    return out
+  }
+  return value
+}
+
 function stripInternalFields(record: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = { ...record }
   delete safe.reportPath
@@ -54,6 +77,10 @@ function stripInternalFields(record: Record<string, unknown>): Record<string, un
   delete safe.authorsJson
   delete safe.authorJson
   delete safe.latestCommitterName
+  for (const key of ["errorMessage", "skipReason"]) {
+    const v = safe[key]
+    if (typeof v === "string") safe[key] = maskSiteLlmProvider(v)
+  }
   return safe
 }
 
@@ -70,50 +97,56 @@ export async function GET(request: Request, ctx: RouteContext<"/reviews/commit/[
     )
   }
 
-  const record = findLatestReviewByCommit(commitId)
-  if (!record) {
+  // 查库/读报告段的异常统一转 JSON 500（带 NO_CACHE 与 Retry-After），
+  // 不冒泡到 Next 默认的 HTML 错误页——自动化客户端靠轮询该地址，HTML 会让它把
+  // 「服务端暂不可用」误判成永久错误。鉴权 redirect 在本 try 之外抛 NEXT_REDIRECT，
+  // 不会被这里吞掉（上方 requireReviewViewAccess 一行不改）。
+  try {
+    const record = findLatestReviewByCommit(commitId)
+    if (!record) {
+      return NextResponse.json(
+        { error: "未找到该提交对应的审核记录", message: "not_found", commitId },
+        { status: 404, headers: { "Retry-After": RETRY_AFTER, "Cache-Control": NO_CACHE } },
+      )
+    }
+
+    // 报告文件缺失/损坏/非对象时 output 为 null（共享读取：异步、限大小、校验路径与对象，失败留日志）；
+    // 并掩码报告里的 site-llm-<llmConfigId> provider 名（见 stripInternalFields 注释）
+    const output = sanitizeReportProvider(await readReportOutput(record.reportPath))
+
+    const project = getDb()
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, record.projectId))
+      .get()
+
+    const message =
+      record.status === "queued" ? "pending"
+      : record.status === "running" ? "running"
+      : record.status === "failed" ? "failed"
+      : record.status === "skipped" ? "skipped"
+      : output === null ? "report_unavailable"
+      : null
+
+    const headers: Record<string, string> = { "Cache-Control": NO_CACHE }
+    if (record.status === "queued" || record.status === "running") {
+      headers["Retry-After"] = RETRY_AFTER
+    }
+
     return NextResponse.json(
-      { error: "未找到该提交对应的审核记录", message: "not_found", commitId },
-      { status: 404, headers: { "Retry-After": RETRY_AFTER, "Cache-Control": NO_CACHE } },
+      {
+        record: stripInternalFields(record),
+        project: project ?? null,
+        output,
+        message,
+      },
+      { headers },
+    )
+  } catch (e) {
+    console.error("[reviews/commit] 查询提交 " + commitId + " 的审核记录失败:", e)
+    return NextResponse.json(
+      { error: "服务暂时不可用，请稍后重试", message: "internal_error", commitId },
+      { status: 500, headers: { "Retry-After": RETRY_AFTER, "Cache-Control": NO_CACHE } },
     )
   }
-
-  // 报告文件缺失或解析失败时 output 为 null（与 /api/reviews/[id] 的读法一致）
-  let output: unknown = null
-  if (record.reportPath && fs.existsSync(record.reportPath)) {
-    try {
-      output = JSON.parse(fs.readFileSync(record.reportPath, "utf8"))
-    } catch {
-      output = null
-    }
-  }
-
-  const project = getDb()
-    .select({ id: projects.id, name: projects.name })
-    .from(projects)
-    .where(eq(projects.id, record.projectId))
-    .get()
-
-  const message =
-    record.status === "queued" ? "pending"
-    : record.status === "running" ? "running"
-    : record.status === "failed" ? "failed"
-    : record.status === "skipped" ? "skipped"
-    : output === null ? "report_unavailable"
-    : null
-
-  const headers: Record<string, string> = { "Cache-Control": NO_CACHE }
-  if (record.status === "queued" || record.status === "running") {
-    headers["Retry-After"] = RETRY_AFTER
-  }
-
-  return NextResponse.json(
-    {
-      record: stripInternalFields(record),
-      project: project ?? null,
-      output,
-      message,
-    },
-    { headers },
-  )
 }

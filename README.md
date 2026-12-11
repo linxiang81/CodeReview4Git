@@ -113,7 +113,7 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 
 - `record`：审核记录整行（不含服务器本地的报告路径、内部 LLM 配置 id 与作者姓名/邮箱类字段 `mainAuthorName` / `mainAuthorEmail` / `authorsJson` / `latestCommitterName`），状态看 `record.status`
 - `project`：只含 `{id, name}`
-- `output`：OCR 报告原文 JSON（全量）
+- `output`：OCR 报告原文 JSON（全量；其中 provider 名 `site-llm-<内部 LLM 配置 id>` 已掩码为 `site-llm`，避免经 `llm.provider` 等字段泄漏内部 id）
 - `message`：英文状态词——`pending`（排队中）/ `running`（审核中）/ `failed` / `skipped` / `report_unavailable`（成功但报告文件不可读）；报告可用时为 `null`
 
 取该 SHA 对应的最新审核记录（按记录 ID），包含排队中、审核中、失败和跳过等状态，同时支持手动提交审核的完整 SHA。
@@ -121,6 +121,7 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 - 记录存在即返回 HTTP 200；`queued` / `running` 时 `message` 为 `pending` / `running`，并带 `Retry-After: 120`
 - 未登记该 SHA 时返回 HTTP 404 与 JSON 错误体（`message` 为 `not_found`），带 `Retry-After: 120`——Webhook 尚未登记时可按该间隔限时轮询同一个地址
 - SHA 非法（不是 40/64 位十六进制，或全零）时返回 HTTP 404 与 JSON 错误体（`message` 为 `invalid_commit_id`），同样带 `Retry-After: 120`；这种属于客户端参数错误，重试无意义
+- 服务端异常（查库失败等）返回 HTTP 500 JSON 错误体（`message` 为 `internal_error`），带 `Retry-After: 120` 与禁止缓存头，可按该间隔重试同一地址
 - 失败与跳过的具体原因看 `record.errorMessage` / `record.skipReason`
 
 匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录（未登录跳转登录页）。原审核详情页上的「按提交查看(JSON)」链接指向此地址。
