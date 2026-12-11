@@ -7,6 +7,11 @@ import { getDb } from "@/db"
 import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
+import {
+  buildExtraHeadersEnv,
+  buildSessionHeaderValue,
+  OCR_SESSION_HEADER,
+} from "@/lib/ocr-session-header"
 import { runGit, fetchProject } from "@/lib/git"
 import { resolveProjectCreds } from "@/lib/git-connections"
 import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
@@ -416,9 +421,26 @@ async function runReview(
   // 「项目级 LLM 配置」（不同 Key/URL/模型）真实生效
   args.push("--provider", provider, "--model", llmModelName)
 
+  // LLM 请求聚合：给本次审核的每一次 LLM 调用打上同一个 x-session-id，
+  // 让网关侧按「一次完整审核」聚合（计费/配额/观测）。
+  //
+  // 走 OCR_LLM_EXTRA_HEADERS 环境变量而不是写进 provider 配置：
+  // ensureSiteProvider 每次审核前都会重写全局 config.json，provider 级的
+  // extra_headers 会被覆盖；环境变量按 spawn 传递，天然隔离、不串味。
+  const sessionHeaderValue = buildSessionHeaderValue(recordId)
+  const extraEnv: Record<string, string> = {}
+  try {
+    extraEnv.OCR_LLM_EXTRA_HEADERS = buildExtraHeadersEnv({
+      [OCR_SESSION_HEADER]: sessionHeaderValue,
+    })
+  } catch (e) {
+    markFailed(recordId, `构造 LLM 聚合请求头失败: ${(e as Error).message}`)
+    return
+  }
+
   const beforeSessions = listSessionFiles(project.localPath)
   const startedAt = Date.now()
-  const result = await spawnOcr(args, timeoutMin)
+  const result = await spawnOcr(args, timeoutMin, extraEnv)
   const elapsed = Date.now() - startedAt
 
   if (result.timedOut) {
@@ -588,11 +610,15 @@ function captureSessionUuid(
 
 type OcrResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean }
 
-function spawnOcr(args: string[], timeoutMin: number): Promise<OcrResult> {
+function spawnOcr(
+  args: string[],
+  timeoutMin: number,
+  extraEnv: Record<string, string> = {},
+): Promise<OcrResult> {
   return new Promise((resolve) => {
     const child = spawn("ocr", args, {
       shell: process.platform === "win32",
-      env: { ...process.env },
+      env: { ...process.env, ...extraEnv },
       windowsHide: true,
     })
     let stdout = ""

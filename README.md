@@ -85,6 +85,8 @@ npm start          # 通过自定义 Node server 启动（默认端口 37031，P
 
 站点「LLM 配置」里填的是 **base 形式**的地址：OpenAI 兼容网关写 `https://<host>/v1`，**不要**再带 `/chat/completions` 后缀。审核前应用会把它 upsert 进 OCR CLI 的全局配置并显式指定模型/网关。
 
+每次审核的每一次 LLM 调用都会带上 `x-session-id: cr4g-<审核记录 id>` 请求头，网关侧可据此按「一次完整审核」聚合调用（计费 / 配额 / 观测）。该头通过 OCR 的 `OCR_LLM_EXTRA_HEADERS` 环境变量在 spawn 时注入，无需改动 OCR 本身；重试会插入新记录，因此重试属于新的聚合桶。
+
 ### Docker 部署
 
 镜像构建、`docker compose`、卷与备份、镜像内置 OCR 说明见 [`docker/README.md`](docker/README.md)。

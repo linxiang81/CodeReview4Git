@@ -57,6 +57,14 @@ docs/p0-findings.md   # 环境实测结论
 - **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现。shiki 默认 oniguruma 引擎运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，`@vercel/nft` 追不到，靠 `next.config.ts` 的 `outputFileTracingIncludes` 显式纳入
 - **shiki 内联底色要靠 `rootStyle: false` 去掉**：`defaultColor: false` 只管 token span 的颜色，`<pre class="shiki">` 仍会输出内联 `style="background-color:#fff;--shiki-light-bg:#fff;..."`，CSS 无法覆盖内联样式，任何外层语义底色都会被它盖掉（表现为"原页有色、这里没色"）。`highlight()` 因此必须传 `rootStyle: false`，底色改由 `.report-code` 容器控制；`--shiki-*-bg` 变量随之无引用，可一并从 CSS 删除
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
+- **LLM 请求聚合头（`x-session-id`）**：每次审核的每一次 LLM 调用都带 `x-session-id: cr4g-<审核记录 id>`，让网关侧按「一次完整审核」聚合（计费/配额/观测）。机制与踩坑（OCR v1.14.6 实测）：
+  - **走 `OCR_LLM_EXTRA_HEADERS` 环境变量，不写 provider 配置**：`ensureSiteProvider` 每次审核前都重写全局 `~/.opencodereview/config.json`，provider 级 `extra_headers` 会被覆盖；环境变量按 spawn 传递（`spawnOcr` 的 `extraEnv` 参数），天然隔离。worker 是单线程 `for(;;)` 逐条 `await processRecord`，同项目还有 `withRepoLock`，不会跨审核串值
+  - **全局 `llm.extra_headers` 在本站路径上完全不生效**：站点走 `ocr review --provider site-llm-<id>`（custom provider），只有「环境变量」和「provider 级 `extra_headers`」两条路可用
+  - **同名 key 环境变量优先**（provider 与 env 不同名时两者合并）
+  - **保留字会硬失败**：`authorization` / `content-type` / `user-agent` / `x-api-key` 撞上会报 `conflicts with a reserved header`；`host` / `content-length` / `accept` 允许写入但被 HTTP 库忽略
+  - **值里不能含逗号**（逗号是 `key=value` 的分隔符，含逗号会被截成错误的请求头 → `invalid extra header ...: expected key=value`）。故 `buildExtraHeadersEnv` 对含逗号的值直接抛错
+  - **key 大小写不敏感**（`X-Session-ID` 与 `x-session-id` 视为同一 key，后写覆盖先写）
+  - **聚合键用审核记录 id，不用 OCR 的 session uuid**：OCR 的 `session_id` 是 UUID 且在 LLM 请求发出**之后**才生成，无法事前注入。重试会插入新记录（`retry_of_id`），故重试属新聚合桶
 - **新分支首推**：Webhook 保留全 0 `before` 用于识别首推并按分支去重。Worker fetch 后解析共同祖先，优先项目默认分支。没有共同祖先时，OCR 使用空树提交与目标树快照组成的区间，提交统计和日志读取真实目标 SHA。
 - **repoDir 映射**：OCR sessions 目录名规则为绝对路径 `:` → `_`、路径分隔符 → `-`（如 `C:\a\b` → `C_a-b`），详见 `src/lib/slug.ts`
 - **自定义 server 与 Keep-Alive**：Node 默认 `keepAliveTimeout=5s`，平台 webhook 客户端（Go）复用空闲连接会产生竞态导致投递丢失；本站强制 `Connection: close` 并调大超时（容器路径靠 `KEEP_ALIVE_TIMEOUT` 与 `standalone-entry.js`，见 `docker/README.md`）
