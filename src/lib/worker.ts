@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import os from "node:os"
 import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
-import { ensureSiteProvider, providerNameFor } from "@/lib/ocr-config"
+import { writeOcrHomeConfig, providerNameFor } from "@/lib/ocr-config"
 import {
   buildExtraHeadersEnv,
   buildSessionHeaderValue,
@@ -17,7 +16,7 @@ import { resolveProjectCreds } from "@/lib/git-connections"
 import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
 import { resolveFirstPushRange } from "@/lib/git-first-push"
 import { isZeroSha } from "@/lib/webhook-adapters"
-import { getReviewsDir } from "@/lib/data-dir"
+import { getReviewsDir, getOcrHomeDir, cleanupStaleOcrHomes } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
 import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
@@ -61,6 +60,8 @@ export function startWorker() {
   if (!state.running) {
     state.running = true
     recoverInterrupted()
+    // 清掉上次进程被强杀时残留的 OCR_HOME 目录（正常路径都在 finally 里删掉了）
+    cleanupStaleOcrHomes()
     void loop()
   }
 }
@@ -346,9 +347,11 @@ async function runReview(
     // 采集失败忽略：推送消息「提交」行显示 "-"
   }
 
-  // LLM 配置：将站点配置 upsert 为全局 OCR 配置中的独立 provider，并用 --provider/--model 选用
+  // LLM 配置：校验并取出要用的配置行；真正写 OCR_HOME 放在 spawn 之前
+  // （这之前还有若干校验会提前 return，早建目录会留下垃圾）。
   let provider: string | null = null
   let llmModelName: string | null = null
+  let llmRow: typeof llmConfigs.$inferSelect | null = null
   if (project.llmConfigId) {
     const llm = db.select().from(llmConfigs).where(eq(llmConfigs.id, project.llmConfigId)).get()
     if (llm) {
@@ -356,13 +359,7 @@ async function runReview(
         markFailed(recordId, `项目所选 LLM 配置「${llm.name}」已停用`)
         return
       }
-      const language = getReviewLanguage()
-      try {
-        ensureSiteProvider(llm, language)
-      } catch (e) {
-        markFailed(recordId, `写入 OCR 全局配置失败: ${(e as Error).message}`)
-        return
-      }
+      llmRow = llm
       provider = providerNameFor(llm.id)
       llmModelName = llm.modelName
     } else {
@@ -421,27 +418,79 @@ async function runReview(
   // 「项目级 LLM 配置」（不同 Key/URL/模型）真实生效
   args.push("--provider", provider, "--model", llmModelName)
 
-  // LLM 请求聚合：给本次审核的每一次 LLM 调用打上同一个 x-session-id，
-  // 让网关侧按「一次完整审核」聚合（计费/配额/观测）。
-  //
-  // 走 OCR_LLM_EXTRA_HEADERS 环境变量而不是写进 provider 配置：
-  // ensureSiteProvider 每次审核前都会重写全局 config.json，provider 级的
-  // extra_headers 会被覆盖；环境变量按 spawn 传递，天然隔离、不串味。
-  const sessionHeaderValue = buildSessionHeaderValue(recordId)
-  const extraEnv: Record<string, string> = {}
-  try {
-    extraEnv.OCR_LLM_EXTRA_HEADERS = buildExtraHeadersEnv({
-      [OCR_SESSION_HEADER]: sessionHeaderValue,
-    })
-  } catch (e) {
-    markFailed(recordId, `构造 LLM 聚合请求头失败: ${(e as Error).message}`)
-    return
+  // 本次审核专属 OCR_HOME：config.json 与 sessions 都写在这里，不再碰
+  // 全局 ~/.opencodereview。每个审核一个目录 = 天然隔离，将来并行不用改这层。
+  // 审核结束（成功/失败/超时）统一在 finally 删除，避免残留。
+  const ocrHome = getOcrHomeDir(recordId)
+  const cleanupOcrHome = () => {
+    try {
+      fs.rmSync(ocrHome, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    } catch {
+      // 清理失败不影响审核结果；目录留在 data/ocr-home 下便于排查
+    }
   }
 
-  const beforeSessions = listSessionFiles(project.localPath)
-  const startedAt = Date.now()
-  const result = await spawnOcr(args, timeoutMin, extraEnv)
-  const elapsed = Date.now() - startedAt
+  try {
+    const language = getReviewLanguage()
+    if (!llmRow) {
+      // 前面的分支已保证走到这里时一定选到了配置；留一道防线避免静默用错配置
+      markFailed(recordId, "项目未配置审核用 LLM")
+      return
+    }
+    try {
+      writeOcrHomeConfig(ocrHome, llmRow, language)
+    } catch (e) {
+      markFailed(recordId, `写入 OCR 配置失败: ${(e as Error).message}`)
+      return
+    }
+
+    // LLM 请求聚合：给本次审核的每一次 LLM 调用打上同一个 x-session-id，
+    // 让网关侧按「一次完整审核」聚合（计费/配额/观测）。
+    // 走 OCR_LLM_EXTRA_HEADERS 环境变量，按 spawn 传递，天然隔离、不串味。
+    const sessionHeaderValue = buildSessionHeaderValue(recordId)
+    const extraEnv: Record<string, string> = { OCR_HOME: ocrHome }
+    try {
+      extraEnv.OCR_LLM_EXTRA_HEADERS = buildExtraHeadersEnv({
+        [OCR_SESSION_HEADER]: sessionHeaderValue,
+      })
+    } catch (e) {
+      markFailed(recordId, `构造 LLM 聚合请求头失败: ${(e as Error).message}`)
+      return
+    }
+
+    const beforeSessions = listSessionFiles(ocrHome, project.localPath)
+    const result = await spawnOcr(args, timeoutMin, extraEnv)
+
+    await finalizeOcrRun({
+      recordId,
+      project,
+      localPath: project.localPath,
+      result,
+      outputPath,
+      ocrHome,
+      beforeSessions,
+      timeoutMin,
+    })
+  } finally {
+    cleanupOcrHome()
+  }
+}
+
+type OcrRunContext = {
+  recordId: number
+  project: typeof projects.$inferSelect
+  localPath: string
+  result: OcrResult
+  outputPath: string
+  ocrHome: string
+  beforeSessions: { name: string; mtimeMs: number }[]
+  timeoutMin: number
+}
+
+/** 处理 OCR 进程结束后的报告：写库 / 失败诊断 / LLM 失效告警。 */
+async function finalizeOcrRun(ctx: OcrRunContext): Promise<void> {
+  const { recordId, project, localPath, result, outputPath, ocrHome, beforeSessions, timeoutMin } = ctx
+  const db = getDb()
 
   if (result.timedOut) {
     markFailed(recordId, `审核超时（>${timeoutMin} 分钟），进程已终止`)
@@ -456,7 +505,7 @@ async function runReview(
   const reportUsable = isUsableOcrReport(outputJson, result.code)
   if (reportUsable && outputJson) {
     const commentsCount = countComments(outputJson)
-    const sessionUuid = captureSessionUuid(outputJson, project.localPath, beforeSessions)
+    const sessionUuid = captureSessionUuid(outputJson, ocrHome, localPath, beforeSessions)
     const stats = aggregateComments(outputJson.comments)
     const ocrStatus = typeof outputJson.status === "string" ? outputJson.status : null
     const partialNote = summarizePartialFailure(outputJson)
@@ -527,9 +576,12 @@ async function runReview(
   }
 }
 
-function listSessionFiles(localPath: string): { name: string; mtimeMs: number }[] {
+function listSessionFiles(
+  ocrHome: string,
+  localPath: string,
+): { name: string; mtimeMs: number }[] {
   try {
-    const dir = path.join(os.homedir(), ".opencodereview", "sessions", pathToRepoDir(localPath))
+    const dir = path.join(ocrHome, "sessions", pathToRepoDir(localPath))
     return fs
       .readdirSync(dir)
       .filter((f) => f.endsWith(".jsonl"))
@@ -593,13 +645,16 @@ export function summarizePartialFailure(output: Record<string, unknown> | null):
 
 function captureSessionUuid(
   output: Record<string, unknown>,
+  ocrHome: string,
   localPath: string,
   before: { name: string; mtimeMs: number }[],
 ): string | null {
   const sid = output.session_id
   if (typeof sid === "string" && sid.length > 0) return sid
-  // 兜底：扫描 sessions 目录新增/最新的 .jsonl
-  const after = listSessionFiles(localPath)
+  // 兜底：扫描本次审核 OCR_HOME 下的 sessions 目录新增/最新的 .jsonl。
+  // 注意这份目录在审核结束后会被清理，所以 session uuid 必须在清理前取出
+  // （首选路径是上面的 output.session_id，报告里一定有）。
+  const after = listSessionFiles(ocrHome, localPath)
   const beforeNames = new Set(before.map((b) => b.name))
   const fresh = after.filter((a) => !beforeNames.has(a.name))
   const pool = fresh.length > 0 ? fresh : after

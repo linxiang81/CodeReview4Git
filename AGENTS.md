@@ -57,8 +57,17 @@ docs/p0-findings.md   # 环境实测结论
 - **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现。shiki 默认 oniguruma 引擎运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，`@vercel/nft` 追不到，靠 `next.config.ts` 的 `outputFileTracingIncludes` 显式纳入
 - **shiki 内联底色要靠 `rootStyle: false` 去掉**：`defaultColor: false` 只管 token span 的颜色，`<pre class="shiki">` 仍会输出内联 `style="background-color:#fff;--shiki-light-bg:#fff;..."`，CSS 无法覆盖内联样式，任何外层语义底色都会被它盖掉（表现为"原页有色、这里没色"）。`highlight()` 因此必须传 `rootStyle: false`，底色改由 `.report-code` 容器控制；`--shiki-*-bg` 变量随之无引用，可一并从 CSS 删除
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
+- **每次审核一个独立 OCR_HOME（为将来并行预留）**：OCR 的 `config.json` 与 `sessions` 都在 `$OCR_HOME`（默认 `~/.opencodereview`）。站点每次审核前用 `getOcrHomeDir(recordId)` 在 `DATA_DIR/ocr-home/<recordId>` 建独立目录，把配置写进去（`writeOcrHomeConfig`），spawn 时传 `OCR_HOME`，结束在 `finally` 里整目录删除。
+  - **为什么不写全局配置**：全局 config.json 是「读-改-写」共享文件，并行审核会互相覆盖 provider（OCR 在进程启动时才读 config.json，覆盖窗口正好落在启动瞬间）。改成每次一个目录后天然隔离，将来并行不需要再改这一层
+  - **以全局配置为底复制**：`writeOcrHomeConfig` 先读 `~/.opencodereview/config.json` 作底（文件缺失/损坏退回 `{}`），保留用户的 `language`、`mcp_servers` 等设置，再叠加 `custom_providers.site-llm-<id>` 与可选 language 覆盖。全局文件从此只读
+  - **清理必须覆盖所有出口**：超时是 `taskkill /T /F` 硬杀，成功/失败/超时/抛异常都要删目录，所以放在 `try/finally` 里。`fs.rmSync` 带 `maxRetries`（Windows 上 OCR 刚退出时 `.lock` 可能还占着句柄）
+  - **session uuid 必须在清理前取**：`captureSessionUuid` 首选报告 JSON 里的 `output.session_id`（每份报告都有，实测），兜底才扫 `<OCR_HOME>/sessions`。目录删掉后兜底失效，但网页显示的 `ocrSessionUuid` 走首选路径，不受影响
+  - **报告页不受影响**：报告走 `--output DATA_DIR/reviews/<id>.json`，与 OCR_HOME 无关
+  - **OCR 会自己创建 OCR_HOME**：目录不存在也能跑（实测），但仍主动建好 `sessions` 子目录，避免依赖其内部实现
+  - **改 language 的语义**：`null`（从未配置）与空串（已清空）都表示「不覆盖」，沿用全局值；非空才覆盖。旧版写进全局配置的 `codeReview4GitLanguage` 标记会在复制时按 `previous` 还原一次并从副本移除
 - **LLM 请求聚合头（`x-session-id`）**：每次审核的每一次 LLM 调用都带 `x-session-id: cr4g-<审核记录 id>`，让网关侧按「一次完整审核」聚合（计费/配额/观测）。机制与踩坑（OCR v1.14.6 实测）：
-  - **走 `OCR_LLM_EXTRA_HEADERS` 环境变量，不写 provider 配置**：`ensureSiteProvider` 每次审核前都重写全局 `~/.opencodereview/config.json`，provider 级 `extra_headers` 会被覆盖；环境变量按 spawn 传递（`spawnOcr` 的 `extraEnv` 参数），天然隔离。worker 是单线程 `for(;;)` 逐条 `await processRecord`，同项目还有 `withRepoLock`，不会跨审核串值
+  - **走 `OCR_LLM_EXTRA_HEADERS` 环境变量，不写 provider 配置**：provider 级的 `extra_headers` 会随 OCR_HOME 的 config.json 每次重写，而环境变量按 spawn 传递（`spawnOcr` 的 `extraEnv` 参数），天然隔离、不串味
+  - **与 OCR_HOME 配合**：`OCR_HOME` 与 `OCR_LLM_EXTRA_HEADERS` 都在同一个 `extraEnv` 里传给子进程，两者都是按 spawn 隔离的
   - **全局 `llm.extra_headers` 在本站路径上完全不生效**：站点走 `ocr review --provider site-llm-<id>`（custom provider），只有「环境变量」和「provider 级 `extra_headers`」两条路可用
   - **同名 key 环境变量优先**（provider 与 env 不同名时两者合并）
   - **保留字会硬失败**：`authorization` / `content-type` / `user-agent` / `x-api-key` 撞上会报 `conflicts with a reserved header`；`host` / `content-length` / `accept` 允许写入但被 HTTP 库忽略

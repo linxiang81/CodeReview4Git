@@ -3,20 +3,18 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { encryptSecret } from "./crypto"
-import { ensureSiteProvider, providerNameFor } from "./ocr-config"
+import { writeOcrHomeConfig, providerNameFor } from "./ocr-config"
 
 process.env.CRED_MASTER_KEY = "11".repeat(32)
 
 const fakeHome = "/fake/home"
-const cfgPath = path.join(fakeHome, ".opencodereview", "config.json")
-const tmpPath = `${cfgPath}.tmp`
+const globalCfgPath = path.join(fakeHome, ".opencodereview", "config.json")
 
 let written: { path: string; data: string } | null = null
-let renamed: { from: string; to: string } | null = null
-let fixture: string
+let globalFixture: string | null
 
 beforeEach(() => {
-  fixture = JSON.stringify({
+  globalFixture = JSON.stringify({
     language: "简体中文",
     custom_providers: {
       _init: { url: "https://example.com/v1" },
@@ -30,18 +28,18 @@ beforeEach(() => {
     llm: {},
   })
   written = null
-  renamed = null
   vi.spyOn(os, "homedir").mockReturnValue(fakeHome)
   vi.spyOn(fs, "readFileSync").mockImplementation((p: unknown) => {
-    if (p === cfgPath) return fixture
+    if (p === globalCfgPath) {
+      if (globalFixture === null) throw new Error("ENOENT")
+      return globalFixture
+    }
     throw new Error(`unexpected readFileSync: ${String(p)}`)
   })
   vi.spyOn(fs, "writeFileSync").mockImplementation((p: unknown, data: unknown) => {
     written = { path: String(p), data: String(data) }
   })
-  vi.spyOn(fs, "renameSync").mockImplementation((from: unknown, to: unknown) => {
-    renamed = { from: String(from), to: String(to) }
-  })
+  vi.spyOn(fs, "mkdirSync").mockImplementation(() => undefined)
 })
 
 afterEach(() => {
@@ -53,18 +51,25 @@ function readWritten(): Record<string, unknown> {
   return JSON.parse(written!.data) as Record<string, unknown>
 }
 
-describe("ensureSiteProvider", () => {
-  it("upserts site provider with stream extra_body and timeout_sec", () => {
-    ensureSiteProvider({
-      id: 1,
-      name: "MiniMax-M3@9router",
-      baseUrl: "https://llm.example.com/v1",
-      apiKeyEnc: encryptSecret("sk-real"),
-      modelName: "minimax-cn/MiniMax-M3",
-    })
+const llm = {
+  id: 1,
+  name: "MiniMax-M3@9router",
+  baseUrl: "https://llm.example.com/v1",
+  apiKeyEnc: encryptSecret("sk-real"),
+  modelName: "minimax-cn/MiniMax-M3",
+}
 
-    const cfg = readWritten()
-    const providers = cfg.custom_providers as Record<string, Record<string, unknown>>
+describe("writeOcrHomeConfig", () => {
+  it("写进传入的 OCR_HOME，而不是全局配置", () => {
+    writeOcrHomeConfig("/tmp/ocr-home/1", llm)
+
+    expect(written!.path).toBe(path.join("/tmp/ocr-home/1", "config.json"))
+  })
+
+  it("upsert 站点 provider，附带 stream extra_body 与 timeout_sec", () => {
+    writeOcrHomeConfig("/tmp/ocr-home/1", llm)
+
+    const providers = readWritten().custom_providers as Record<string, Record<string, unknown>>
     expect(providers["site-llm-1"]).toEqual({
       api_key: "sk-real",
       url: "https://llm.example.com/v1",
@@ -75,82 +80,62 @@ describe("ensureSiteProvider", () => {
     })
   })
 
-  it("preserves unrelated providers and top-level keys, overwriting stale fields", () => {
-    ensureSiteProvider({
-      id: 1,
-      name: "x",
-      baseUrl: "https://new.example/v1",
-      apiKeyEnc: encryptSecret("sk-new"),
-      modelName: "new-model",
-    })
+  it("以全局配置为底：保留无关 provider、其它顶层设置与 language", () => {
+    writeOcrHomeConfig("/tmp/ocr-home/1", llm)
 
     const cfg = readWritten()
     const providers = cfg.custom_providers as Record<string, Record<string, unknown>>
     expect(providers._init).toEqual({ url: "https://example.com/v1" })
-    expect(providers["site-llm-1"].model).toBe("new-model")
     expect(cfg.language).toBe("简体中文")
     expect(cfg.llm).toEqual({})
   })
 
-  it("creates custom_providers when missing and appends a new provider id", () => {
-    fixture = JSON.stringify({ language: "简体中文", llm: {} })
+  it("全局配置缺失时退回空配置，不抛错", () => {
+    globalFixture = null
 
-    ensureSiteProvider({
-      id: 7,
-      name: "another",
-      baseUrl: "https://another.example/v1",
-      apiKeyEnc: encryptSecret("sk-7"),
-      modelName: "m-7",
-    })
-
-    const cfg = readWritten()
-    const providers = cfg.custom_providers as Record<string, Record<string, unknown>>
-    expect(Object.keys(providers)).toEqual(["site-llm-7"])
-    expect(providers["site-llm-7"].extra_body).toEqual({ stream: true })
-    expect(providers["site-llm-7"].timeout_sec).toBe(600)
-  })
-
-  it("writes atomically via tmp file + rename", () => {
-    ensureSiteProvider({
-      id: 2,
-      name: "x",
-      baseUrl: "https://x.example/v1",
-      apiKeyEnc: encryptSecret("sk"),
-      modelName: "m",
-    })
-
-    expect(written!.path).toBe(tmpPath)
-    expect(renamed).toEqual({ from: tmpPath, to: cfgPath })
+    expect(() => writeOcrHomeConfig("/tmp/ocr-home/1", llm)).not.toThrow()
+    const providers = readWritten().custom_providers as Record<string, Record<string, unknown>>
+    expect(Object.keys(providers)).toEqual(["site-llm-1"])
   })
 })
 
-describe("site language override", () => {
-  function apply(language: string) {
-    ensureSiteProvider({
-      id: 1,
-      name: "x",
-      baseUrl: "https://example.com/v1",
-      apiKeyEnc: encryptSecret("sk"),
-      modelName: "m",
-    }, language)
-    const cfg = readWritten()
-    fixture = JSON.stringify(cfg)
-    return cfg
+describe("审核语言覆盖", () => {
+  function apply(language: string | null) {
+    writeOcrHomeConfig("/tmp/ocr-home/1", llm, language)
+    return readWritten()
   }
 
-  it.each(["简体中文", undefined])("restores the original OCR language %j after repeated overrides", (original) => {
-    fixture = JSON.stringify({ language: original })
-    expect(apply(" English ").language).toBe("English")
+  it("站点设置了语言就覆盖全局值", () => {
+    expect(apply("English").language).toBe("English")
     expect(apply("日本語").language).toBe("日本語")
-    const cleared = apply("")
-    expect(cleared.language).toBe(original)
-    expect(cleared).not.toHaveProperty("codeReview4GitLanguage")
   })
 
-  it("preserves independent OCR settings when clearing an untracked override or after an external change", () => {
+  it("null（从未配置）与空串（已清空）都不覆盖，沿用全局语言", () => {
+    expect(apply(null).language).toBe("简体中文")
     expect(apply("").language).toBe("简体中文")
-    fixture = JSON.stringify({ ...apply("English"), language: "French" })
-    expect(apply("").language).toBe("French")
+    expect(apply("   ").language).toBe("简体中文")
+  })
+
+  it("还原上一版留在全局配置里的语言覆盖标记，并从副本中移除", () => {
+    globalFixture = JSON.stringify({
+      language: "English",
+      codeReview4GitLanguage: { previous: "简体中文", applied: "English" },
+      llm: {},
+    })
+
+    const cfg = apply(null)
+    expect(cfg.language).toBe("简体中文")
+    expect(cfg).not.toHaveProperty("codeReview4GitLanguage")
+  })
+
+  it("上一版覆盖时全局无原值 → 副本不残留 language", () => {
+    globalFixture = JSON.stringify({
+      language: "English",
+      codeReview4GitLanguage: { previous: null, applied: "English" },
+      llm: {},
+    })
+
+    expect(apply(null)).not.toHaveProperty("language")
   })
 })
 

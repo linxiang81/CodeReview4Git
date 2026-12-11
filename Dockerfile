@@ -57,8 +57,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && node --version
 
 # 内置 OCR：npm 全局包（静态 Go 二进制 + JS 启动器），PATH 内可直接调用。
-# ocr config set 物化 /root/.opencodereview/config.json —— src/lib/ocr-config.ts 的
-# readFileSync 无兜底，文件缺失会让首个审核任务报 ENOENT，故必须构建期生成并当场断言。
+# ocr config set 物化 /root/.opencodereview/config.json —— 它是每次审核复制到
+# data/ocr-home/<id>/config.json 的只读模板（保留默认语言等设置）。缺失时复制会
+# 退回空配置、审核仍能跑，但仍构建期生成并断言，保证默认设置存在。
 # 装完顺手删 npm + corepack：运行期只有 node server.js 与 ocr/git 子进程，既不装包也不自更新
 # （OCR_NO_UPDATE=1），镜像里不留包管理器少一条被利用后落地载荷的路。
 # 但别指望它省体积：这些字节在基础镜像那一层，删除只在本层留 whiteout，实际占用一分不减。

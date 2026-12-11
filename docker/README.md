@@ -41,7 +41,7 @@ docker build -t codereview4git:latest --build-arg OCR_VERSION=1.14.6 .
 
 1. `node --version` —— 基础镜像是 Node 24
 2. `git --version` 通过 `grep -qE 'git version 2\.(4[1-9]|[5-9][0-9])'` —— Git 低于 2.41 直接失败
-3. `ocr version` + `test -f /root/.opencodereview/config.json` —— OCR 安装成功且全局配置已物化
+3. `ocr version` + `test -f /root/.opencodereview/config.json` —— OCR 安装成功且配置模板已物化
 4. `test ! -e /app/.env && test ! -e /app/data/app.db && test ! -d /app/.git` —— 本地密钥与 SQLite 库没被 tracing 意外带进镜像
 5. 迁移 SQL 完整性 —— `drizzle/meta/_journal.json` 里每条迁移都有对应 `.sql`，少一条直接构建失败（否则容器启动时 migrator 抛错、进程退出）。断言在 `scripts/assert-migrations.mjs`（**不内联 `node -e`**：内联脚本经 `/bin/sh -c` 执行时 tag 里的反引号等会被 shell 展开或截断；脚本内部自己 `process.exit(1)`，不依赖 shell 的 `&&` / `||` 语义）。覆盖 9 种情况：缺 journal、journal 非法 JSON、**journal 不是对象**（含内容为 `null`）、entries 不是数组、**entries 为空数组**、**entry 缺 tag / 是 null / tag 类型不对**、**tag 含路径分隔符或父目录引用**、缺 `.sql` |
 
@@ -181,9 +181,9 @@ docker compose up -d
 ## 7. OCR 说明
 
 - 镜像里的 `ocr` 来自 npm 全局包 `@alibaba-group/open-code-review@<OCR_VERSION>`：平台包内是静态链接的 Go 二进制（amd64/arm64 都有），npm 装的是 JS 启动器，启动器负责 spawn 该二进制。PATH 内可直接调用（`docker exec cr4g ocr version`）。
-- **配置物化**：`src/lib/ocr-config.ts` 里 `fs.readFileSync(~/.opencodereview/config.json)` 没有兜底，文件不存在时首个审核任务就会报「写入 OCR 全局配置失败: ENOENT」。因此构建期执行 `ocr config set custom_providers._init.url https://example.com/v1` 物化该文件，并用 `test -f` 断言。`_init` 只是占位 provider，无害：每次审核前应用会把站点 LLM 配置 upsert 成 `site-llm-<id>` provider 写入同一个文件，并以 `--provider/--model` 显式选用（业务侧既有逻辑，未改动）。
+- **配置物化**：构建期执行 `ocr config set custom_providers._init.url https://example.com/v1` 物化 `/root/.opencodereview/config.json`，并用 `test -f` 断言。该文件现在是**只读模板**：每次审核会把它的内容复制到 `data/ocr-home/<记录 id>/config.json`，再叠加站点 LLM 配置（`site-llm-<id>`），通过 `OCR_HOME` 让 OCR 读那份副本，审核结束即删除。因此全局文件不再被改写，缺少它也不会让审核失败（复制时缺失会退回空配置）。
 - `OCR_NO_UPDATE=1`：OCR 的 npm 启动器默认会派生一个 detached 进程做版本检查并写 `~/.opencodereview/last-update-check`，镜像内关掉以免每次审核多出后台进程。
-- **会话文件**写在 `/root/.opencodereview/sessions`，**不在数据卷内**，重建容器即丢。这只影响 session_uuid 兜底扫描，主路径取报告 JSON 里的 `session_id`，不影响审核正确性。如需保留可额外挂 `-v ocr-home:/root/.opencodereview`；但这样挂载会**遮蔽**镜像内置的 `config.json`，必须在挂载后重新执行一次 `ocr config set custom_providers._init.url https://example.com/v1` 生成它，否则首个审核会 ENOENT。
+- **会话文件**写在每次审核的 `data/ocr-home/<记录 id>/sessions`（在数据卷内），审核结束随目录一起删除。网页展示的 `ocrSessionUuid` 取自报告 JSON 里的 `session_id`，不依赖这些文件。`/root/.opencodereview` 现在只保留构建期物化的 `config.json` 模板，无需额外挂卷。
 - 审核对 git 的要求：OCR 需要 Git ≥ 2.41。镜像基础层为 Debian 13（git 2.47），并在构建期断言；若该 tag 不可用，退回 `node:24-bookworm-slim` 会因 git 2.39 在断言处直接构建失败（这是预期行为，不是缺陷）。
 
 ---
@@ -223,7 +223,7 @@ docker compose ps
 **方式 B：继续用 Railpack**
 
 - Build Type 必须**显式**选 **Railpack**。根目录出现 `Dockerfile` 后，Dokploy 可能自动按 Dockerfile 构建；沿用旧路径时务必确认 Build Type 未被自动切换。
-- Railpack 路径拿不到镜像内置的 OCR 与 config.json，需要在运行镜像/启动命令里自行 `npm i -g @alibaba-group/open-code-review` 并物化 `~/.opencodereview/config.json`，否则首个审核会因 ENOENT 失败。
+- Railpack 路径拿不到镜像内置的 OCR，需要在运行镜像/启动命令里自行 `npm i -g @alibaba-group/open-code-review`。`~/.opencodereview/config.json` 缺失不会导致审核失败（复制时退回空配置），但建议照常物化以保留默认设置。
 - `output: "standalone"` 只是**多产出**一个 `.next/standalone/` 目录，`npm run build` 的主产物（完整 `.next` + 整份 `node_modules`）原样保留，所以 `npm start`（根目录 `server.js`）这条路径照旧可用，不受 standalone 影响。体积优化只有 Dockerfile 走的那条路径吃得到。
 
 ---
@@ -244,7 +244,7 @@ docker compose ps
 | 页面样式/字体全丢，或 favicon 404 | `public/` 与 `.next/static` 没 COPY 进镜像。standalone 设计上不带这两个目录（交给 CDN），必须手工 COPY |
 | 报告页代码块没有高亮 / 报找不到 `onig.wasm` | `shiki` 的 oniguruma 引擎在运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，NFT 追不到。`next.config.ts` 的 `outputFileTracingIncludes` 已纳入该文件；改过这份配置要重建镜像才生效 |
 | 进容器 `npm: command not found` | 预期行为：镜像内已删 npm / corepack（见「运行镜像里有什么」）。用 `node` 排查，或 `docker cp` 取文件 |
-| 审核报 `写入 OCR 全局配置失败: ENOENT` | `/root/.opencodereview/config.json` 缺失。多为挂了 `-v ocr-home:/root/.opencodereview` 遮蔽了镜像内置文件，需在挂载后重新 `ocr config set custom_providers._init.url https://example.com/v1` |
+| 审核报 `写入 OCR 配置失败` | 检查 `data/` 卷是否可写。配置写在 `data/ocr-home/<记录 id>/`，全局 `/root/.opencodereview/config.json` 缺失不再是失败原因（会退回空配置） |
 | 启动即 `attempt to write a readonly database` | 卷被外部程序创建成非 root 属主。检查 `docker run --rm -v cr4g-data:/data alpine ls -lan /data`，必要时 `docker run --rm -v cr4g-data:/data alpine chown -R 0:0 /data`（容器以 root 运行） |
 | 卷里突然是空库、`初始管理员账号已创建` 再次出现 | 挂错卷或 `DATA_DIR` 被改；确认 `docker inspect <容器> \| grep -A3 Mounts` 指向预期的卷 |
 | 构建期 git 版本断言失败 | 基础镜像 git < 2.41。换 `node:24-trixie-slim`（当前默认）或更新该 tag |
