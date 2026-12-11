@@ -56,7 +56,7 @@ function maskSiteLlmProvider(text: string): string {
   return text.replace(SITE_LLM_PROVIDER_RE, "site-llm")
 }
 
-/** 递归掩码报告 JSON 所有字符串里的 site-llm-<id>（含嵌套的 retry_report 等） */
+/** 递归掩码报告 JSON 所有字符串里的 site-llm-<id>（各层嵌套同理，掩码在精简删除之前执行） */
 function sanitizeReportProvider(value: unknown): unknown {
   if (typeof value === "string") return maskSiteLlmProvider(value)
   if (Array.isArray(value)) return value.map(sanitizeReportProvider)
@@ -75,7 +75,7 @@ function sanitizeReportProvider(value: unknown): unknown {
  * 只在此处，删后 record.errorMessage 只剩计数与分类名。
  * 掩码在精简前对全文做（provider 名等同理）。
  */
-const STRIPPED_OUTPUT_FIELDS = ["llm", "summary", "tool_calls", "groups", "manifest"]
+const STRIPPED_OUTPUT_FIELDS = ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report", "manifest"]
 
 function sanitizeReportOutput(value: unknown): unknown {
   const masked = sanitizeReportProvider(value)

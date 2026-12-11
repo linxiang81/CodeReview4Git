@@ -156,7 +156,7 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
       groups: [{ label: "small change set", files: ["src/a.ts"] }],
       manifest: { execution: { provider: "site-llm-7" }, coverage },
       comments: [{ content: "provider site-llm-7 failed" }],
-      session_id: "sess-1",
+      retry_report: { requests: [{ provider: "site-llm-7", attempts: [{ status_code: 404 }] }] },
     }))
     insertReview(db, project.id, createdAt, sha, {
       reportPath,
@@ -171,18 +171,16 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
         status: string
         comments: { content: string }[]
         manifest: { coverage: typeof coverage }
-        session_id: string
       } | null
       message: string | null
     }
     expect(body.message).toBeNull()
-    for (const key of ["llm", "summary", "tool_calls", "groups"]) {
+    for (const key of ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report"]) {
       expect(body.output).not.toHaveProperty(key)
     }
     expect(body.output?.manifest).toEqual({ coverage })
     expect(body.output).not.toHaveProperty("coverage")
     expect(body.output?.status).toBe("complete")
-    expect(body.output?.session_id).toBe("sess-1")
     expect(body.output?.comments[0]?.content).toBe("provider site-llm failed")
     expect(body.record.errorMessage).toBe('provider "site-llm" is not configured')
     expect(JSON.stringify(body)).not.toContain("site-llm-7")
@@ -198,6 +196,8 @@ it("omits coverage when the report has no manifest", async () => {
     const reportPath = path.join(reviewsDir, "report-no-manifest.json")
     fs.writeFileSync(reportPath, JSON.stringify({
       status: "complete",
+      session_id: "sess-2",
+      retry_report: { requests: [] },
       comments: [{ content: "finding" }],
     }))
     insertReview(db, project.id, createdAt, sha, { reportPath })
@@ -207,6 +207,8 @@ it("omits coverage when the report has no manifest", async () => {
     expect(body.message).toBeNull()
     expect(body.output).not.toHaveProperty("coverage")
     expect(body.output).not.toHaveProperty("manifest")
+    expect(body.output).not.toHaveProperty("session_id")
+    expect(body.output).not.toHaveProperty("retry_report")
     expect(body.output?.comments).toEqual([{ content: "finding" }])
   } finally {
     sqlite.close()
