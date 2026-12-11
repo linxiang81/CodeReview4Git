@@ -23,16 +23,13 @@ export type CommitLogScope =
   | { kind: "range"; from: string; to: string }
 
 /** 从审核记录推导提交列表采集范围（镜像 runReview 中 OCR args 的分支顺序）：
- *  manual_commit+commitSha → 单提交（忽略 fromCommit）；否则 from+to → 区间；否则仅 commitSha → 单提交；都无 → null */
+ *  from+to → 区间（--from/--to）；否则 manual_commit+commitSha → 单提交（--commit）；否则仅 commitSha → 单提交；都无 → null */
 export function reviewScopeFromRecord(record: {
   triggerType: string
   fromRef: string | null
   toRef: string | null
   commitSha: string | null
 }): CommitLogScope | null {
-  if (record.triggerType === "manual_commit" && record.commitSha) {
-    return { kind: "commit", sha: record.commitSha }
-  }
   if (record.fromRef && record.toRef) {
     return { kind: "range", from: record.fromRef, to: record.toRef }
   }

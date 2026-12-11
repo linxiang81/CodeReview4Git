@@ -55,10 +55,11 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
     setLoading(true)
     setError(null)
     try {
+      // 复制粘贴常带首尾空白，提交前先 trim（后端也会 trim，这里trim只为让输入框即时反馈一致）
       const body =
         tab === "branch"
-          ? { mode: "branch", fromBranch, toBranch }
-          : { mode: "commit", fromCommit: fromCommit || undefined, toCommit }
+          ? { mode: "branch", fromBranch: fromBranch.trim(), toBranch: toBranch.trim() }
+          : { mode: "commit", fromCommit: fromCommit.trim() || undefined, toCommit: toCommit.trim() }
       const res = await fetch(`/api/projects/${projectId}/reviews`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -130,13 +131,16 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
             </TabsContent>
             <TabsContent value="commit" className="space-y-4 pt-2">
               <div className="space-y-2">
-                <Label htmlFor="from-commit">起始 commit（可选，留空为父提交）</Label>
+                <Label htmlFor="from-commit">起始 commit（可选）</Label>
                 <Input
                   id="from-commit"
-                  placeholder="例如 872e12d"
+                  placeholder="留空 = 只审目标 commit 这一次提交"
                   value={fromCommit}
                   onChange={(e) => setFromCommit(e.target.value)}
                 />
+                <p className="text-xs text-muted-foreground">
+                  填写后审「起始 commit → 目标 commit」区间的全部变更，与 push 触发的审核范围一致。
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="to-commit">目标 commit</Label>

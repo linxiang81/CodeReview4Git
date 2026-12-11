@@ -1,23 +1,12 @@
 import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
-import { z } from "zod"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
+import { manualReviewSchema } from "@/lib/manual-review-schema"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 
-const createSchema = z.discriminatedUnion("mode", [
-  z.object({
-    mode: z.literal("branch"),
-    fromBranch: z.string().min(1).max(128),
-    toBranch: z.string().min(1).max(128),
-  }),
-  z.object({
-    mode: z.literal("commit"),
-    fromCommit: z.string().regex(/^[0-9a-fA-F]{6,40}$/).optional(),
-    toCommit: z.string().regex(/^[0-9a-fA-F]{6,40}$/),
-  }),
-])
+const createSchema = manualReviewSchema
 
 export async function POST(request: Request, ctx: RouteContext<"/api/projects/[id]/reviews">) {
   try {
@@ -66,8 +55,14 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
     values.fromRef = parsed.data.fromBranch
     values.toRef = parsed.data.toBranch
   } else {
-    if (parsed.data.fromCommit) values.fromRef = parsed.data.fromCommit
+    // commitSha 始终记录目标提交（供「按提交查看」反查）
     values.commitSha = parsed.data.toCommit
+    // 填了起始 commit → 记录为区间范围（from..to），与 push 同一套语义；
+    // 未填 → 只留 commitSha，worker 走单提交模式
+    if (parsed.data.fromCommit) {
+      values.fromRef = parsed.data.fromCommit
+      values.toRef = parsed.data.toCommit
+    }
   }
   const inserted = db.insert(reviewRecords).values(values).run()
   const recordId = Number(inserted.lastInsertRowid)

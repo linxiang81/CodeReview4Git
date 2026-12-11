@@ -44,7 +44,9 @@ export function buildReviewMessage(
   const lines = [
     `**项目**: ${project.name}`,
     `**分支**: ${record.branch ?? "-"}`,
-    `**范围**: ${formatReviewBase(record.fromRef, true)} → ${shortSha(record.toRef)}${record.commitSha ? `（commit ${shortSha(record.commitSha)}）` : ""}`,
+    // 手动 commit 对比：fromRef=起始 commit、toRef=目标 commit（都落库），
+    // 未填起始 commit 时 fromRef/toRef 为空，只有 commitSha
+    `**范围**: ${record.commitSha ? (record.fromRef ? `${shortSha(record.fromRef)} → ${shortSha(record.commitSha)}` : `commit ${shortSha(record.commitSha)}`) : `${formatReviewBase(record.fromRef, true)} → ${shortSha(record.toRef)}`}`,
     `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]

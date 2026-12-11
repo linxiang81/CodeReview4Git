@@ -390,7 +390,8 @@ async function runReview(
     "--concurrency",
     "4",
   ]
-  if (record.triggerType === "manual_commit" && record.commitSha) {
+  if (record.triggerType === "manual_commit" && record.commitSha && !fromRef) {
+    // 手动 commit 对比且未填起始 commit → 单提交（该提交 vs 其父提交）
     args.push("--commit", record.commitSha)
   } else if (fromRef && ocrToRef) {
     // 分支名可能只存在于远端跟踪引用（克隆后本地分支只有 HEAD）

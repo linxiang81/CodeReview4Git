@@ -246,7 +246,11 @@ export default async function ReviewsPage(props: {
                     )}
                   </div>
                   <div className="text-muted-foreground">
-                    {r.commitSha ? shortRef(r.commitSha) : `${formatReviewBase(r.fromRef, true)} → ${shortRef(r.toRef)}`}
+                    {r.commitSha
+                      ? r.fromRef
+                        ? `${shortRef(r.fromRef)} → ${shortRef(r.commitSha)}`
+                        : shortRef(r.commitSha)
+                      : `${formatReviewBase(r.fromRef, true)} → ${shortRef(r.toRef)}`}
                   </div>
                 </TableCell>
                 <TableCell>{r.mainAuthorName ?? "-"}</TableCell>

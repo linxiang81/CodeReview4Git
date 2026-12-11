@@ -39,6 +39,22 @@ describe("reviewScopeFromRecord", () => {
     ).toEqual({ kind: "range", from: "main", to: "feature/x" })
   })
 
+  it("maps manual_commit with a start commit to a range scope (from..to)", () => {
+    // 填了起始 commit 时 fromRef 与 toRef 都落库（目标 commit 同时进 commitSha）
+    expect(
+      reviewScopeFromRecord({
+        triggerType: "manual_commit",
+        fromRef: "b000000000000000000000000000000000000000",
+        toRef: "c000000000000000000000000000000000000000",
+        commitSha: "c000000000000000000000000000000000000000",
+      }),
+    ).toEqual({
+      kind: "range",
+      from: "b000000000000000000000000000000000000000",
+      to: "c000000000000000000000000000000000000000",
+    })
+  })
+
   it("maps manual_commit to a single-commit scope, ignoring fromRef", () => {
     expect(
       reviewScopeFromRecord({

@@ -175,7 +175,16 @@ export async function ReviewDetailView({
                 <TableHead>范围</TableHead>
                 <TableCell className="font-mono text-xs">
                   {record.commitSha ? (
-                    <RefCell commitTarget={commitTarget} value={record.commitSha} />
+                    // 填了起始 commit 时是区间范围（from..to），两个都显示
+                    record.fromRef ? (
+                      <>
+                        <RefCell commitTarget={commitTarget} value={record.fromRef} />
+                        {" → "}
+                        <RefCell commitTarget={commitTarget} value={record.commitSha} />
+                      </>
+                    ) : (
+                      <RefCell commitTarget={commitTarget} value={record.commitSha} />
+                    )
                   ) : (
                     <>
                       <RefCell commitTarget={commitTarget} value={record.fromRef} />
