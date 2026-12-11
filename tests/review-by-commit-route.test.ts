@@ -137,21 +137,18 @@ it("returns pending with Retry-After for a queued record", async () => {
   }
 })
 
-it("strips diagnostic output fields, keeps only coverage under manifest, and masks site-llm-<id> in retained text", async () => {
+it("strips diagnostic output fields including manifest, and masks site-llm-<id> in retained text", async () => {
   const { sqlite, db, project, createdAt, sha } = makeDb()
   try {
     const reportPath = path.join(reviewsDir, "report-success.json")
-    const coverage = {
-      selected: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
-      completed: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
-      failed: [{ item_id: "ccc333", path: "src/b.ts", fingerprint: "ddd444", classification: "timeout", reason: "LLM request timed out" }],
-      excluded: [{ item_id: "eee555", path: "README.md", exclude_reason: "unsupported_ext" }],
-    }
-    const strippedCoverage = {
-      selected: [{ path: "src/a.ts" }],
-      completed: [{ path: "src/a.ts" }],
-      failed: [{ path: "src/b.ts", classification: "timeout", reason: "LLM request timed out" }],
-      excluded: [{ path: "README.md", exclude_reason: "unsupported_ext" }],
+    const manifest = {
+      execution: { provider: "site-llm-7", model: "group/code-review" },
+      coverage: {
+        selected: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
+        completed: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
+        failed: [{ item_id: "ccc333", path: "src/b.ts", fingerprint: "ddd444", classification: "timeout", reason: "LLM request timed out" }],
+        excluded: [{ item_id: "eee555", path: "README.md", exclude_reason: "unsupported_ext" }],
+      },
     }
     fs.writeFileSync(reportPath, JSON.stringify({
       status: "complete",
@@ -160,7 +157,7 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
       summary: { files_reviewed: 1, comments: 1, total_tokens: 12345 },
       tool_calls: { total: 3 },
       groups: [{ label: "small change set", files: ["src/a.ts"] }],
-      manifest: { execution: { provider: "site-llm-7" }, coverage },
+      manifest,
       comments: [{ content: "provider site-llm-7 failed" }],
       retry_report: { requests: [{ provider: "site-llm-7", attempts: [{ status_code: 404 }] }] },
     }))
@@ -176,20 +173,22 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
       output: {
         status: string
         comments: { content: string }[]
-        manifest: { coverage: typeof strippedCoverage }
       } | null
       message: string | null
     }
     expect(body.message).toBeNull()
-    for (const key of ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report"]) {
+    for (const key of [
+      "llm", "summary", "tool_calls", "groups", "session_id", "retry_report", "manifest",
+    ]) {
       expect(body.output).not.toHaveProperty(key)
     }
-    expect(body.output?.manifest).toEqual({ coverage: strippedCoverage })
-    expect(JSON.stringify(body.output?.manifest)).not.toContain("aaa111")
-    expect(JSON.stringify(body.output?.manifest)).not.toContain("bbb222")
-    expect(JSON.stringify(body.output?.manifest)).not.toContain("fingerprint")
     expect(body.output).not.toHaveProperty("coverage")
+    // manifest 里的 provider 名与 coverage 明细都不再外泄
+    expect(JSON.stringify(body)).not.toContain("aaa111")
+    expect(JSON.stringify(body)).not.toContain("fingerprint")
+    expect(JSON.stringify(body)).not.toContain("unsupported_ext")
     expect(body.output?.status).toBe("complete")
+    expect(body.output?.comments).toEqual([{ content: "provider site-llm failed" }])
     expect(body.output?.comments[0]?.content).toBe("provider site-llm failed")
     expect(body.record.errorMessage).toBe('provider "site-llm" is not configured')
     expect(JSON.stringify(body)).not.toContain("site-llm-7")
@@ -199,7 +198,7 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
   }
 })
 
-it("omits coverage when the report has no manifest", async () => {
+it("keeps status and comments when the report has no manifest", async () => {
   const { sqlite, db, project, createdAt, sha } = makeDb()
   try {
     const reportPath = path.join(reviewsDir, "report-no-manifest.json")
