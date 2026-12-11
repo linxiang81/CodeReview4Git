@@ -151,7 +151,7 @@ export async function ReviewDetailView({
         </Badge>
         {commitHref && (
           <Link href={commitHref} prefetch={false} className="ml-3 text-sm font-normal text-primary underline">
-            按提交查看
+            按提交查看(JSON)
           </Link>
         )}
       </h1>

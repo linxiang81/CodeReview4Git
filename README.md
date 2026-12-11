@@ -109,9 +109,23 @@ npm start          # 通过自定义 Node server 启动（默认端口 37031，P
 curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 ```
 
-页面直接展示该 SHA 对应的最新审核记录（按记录 ID），包含排队中、审核中、失败和跳过等状态，同时支持手动提交审核的完整 SHA。Webhook 尚未登记时会返回 HTTP 404，客户端可按需限时轮询同一个地址。已登记的状态可从页面标题读取。
+该地址返回 `application/json`（不再渲染页面），响应结构为 `{record, project, output, message}`：
 
-匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录。原审核详情页上的「按提交查看」链接也可打开此地址。
+- `record`：审核记录整行（不含服务器本地的报告路径与内部 LLM 配置 id），状态看 `record.status`
+- `project`：只含 `{id, name}`
+- `output`：OCR 报告原文 JSON（全量）
+- `message`：英文状态词——`pending`（排队中）/ `running`（审核中）/ `failed` / `skipped` / `report_unavailable`（成功但报告文件不可读）；报告可用时为 `null`
+
+取该 SHA 对应的最新审核记录（按记录 ID），包含排队中、审核中、失败和跳过等状态，同时支持手动提交审核的完整 SHA。
+
+- 记录存在即返回 HTTP 200；`queued` / `running` 时 `message` 为 `pending` / `running`，并带 `Retry-After: 120`
+- 未登记该 SHA 时返回 HTTP 404 与 JSON 错误体（`message` 为 `not_found`），带 `Retry-After: 120`——Webhook 尚未登记时可按该间隔限时轮询同一个地址
+- SHA 非法（不是 40/64 位十六进制，或全零）时返回 HTTP 404 与 JSON 错误体（`message` 为 `invalid_commit_id`），同样带 `Retry-After: 120`；这种属于客户端参数错误，重试无意义
+- 失败与跳过的具体原因看 `record.errorMessage` / `record.skipReason`
+
+匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录（未登录跳转登录页）。原审核详情页上的「按提交查看(JSON)」链接指向此地址。
+
+> 该地址早期版本返回的是 HTML 页面，现已改为 JSON。同址访问的自动化客户端需改读 `record.status`（旧版从页面标题读状态），详情展示请改用 `/reviews/{id}` 页面。
 
 ## 安全说明
 
