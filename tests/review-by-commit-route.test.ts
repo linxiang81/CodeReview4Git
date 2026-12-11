@@ -142,9 +142,15 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
   try {
     const reportPath = path.join(reviewsDir, "report-success.json")
     const coverage = {
+      selected: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
+      completed: [{ item_id: "aaa111", path: "src/a.ts", fingerprint: "bbb222" }],
+      failed: [{ item_id: "ccc333", path: "src/b.ts", fingerprint: "ddd444", classification: "timeout", reason: "LLM request timed out" }],
+      excluded: [{ item_id: "eee555", path: "README.md", exclude_reason: "unsupported_ext" }],
+    }
+    const strippedCoverage = {
       selected: [{ path: "src/a.ts" }],
       completed: [{ path: "src/a.ts" }],
-      failed: [{ path: "src/b.ts", classification: "timeout" }],
+      failed: [{ path: "src/b.ts", classification: "timeout", reason: "LLM request timed out" }],
       excluded: [{ path: "README.md", exclude_reason: "unsupported_ext" }],
     }
     fs.writeFileSync(reportPath, JSON.stringify({
@@ -170,7 +176,7 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
       output: {
         status: string
         comments: { content: string }[]
-        manifest: { coverage: typeof coverage }
+        manifest: { coverage: typeof strippedCoverage }
       } | null
       message: string | null
     }
@@ -178,7 +184,10 @@ it("strips diagnostic output fields, keeps only coverage under manifest, and mas
     for (const key of ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report"]) {
       expect(body.output).not.toHaveProperty(key)
     }
-    expect(body.output?.manifest).toEqual({ coverage })
+    expect(body.output?.manifest).toEqual({ coverage: strippedCoverage })
+    expect(JSON.stringify(body.output?.manifest)).not.toContain("aaa111")
+    expect(JSON.stringify(body.output?.manifest)).not.toContain("bbb222")
+    expect(JSON.stringify(body.output?.manifest)).not.toContain("fingerprint")
     expect(body.output).not.toHaveProperty("coverage")
     expect(body.output?.status).toBe("complete")
     expect(body.output?.comments[0]?.content).toBe("provider site-llm failed")

@@ -73,19 +73,40 @@ function sanitizeReportProvider(value: unknown): unknown {
  * manifest 只保留 coverage 一个子字段（仍在原位置，其余 execution /
  * repository / input 等子字段删除）——已选/完成/失败/被排除的文件明细
  * 只在此处，删后 record.errorMessage 只剩计数与分类名。
+ * coverage 条目内的 item_id / fingerprint 是 OCR 内部条目标识与内容
+ * 指纹哈希，站内无人引用（详情页只取 path、诊断只取 classification /
+ * reason），同一文件跨数组按 path 关联等价，故一并删除；条目其余键不动。
  * 掩码在精简前对全文做（provider 名等同理）。
  */
 const STRIPPED_OUTPUT_FIELDS = ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report", "manifest"]
+const STRIPPED_COVERAGE_ENTRY_FIELDS = ["item_id", "fingerprint"]
+
+function stripCoverageHashes(coverage: unknown): unknown {
+  if (!coverage || typeof coverage !== "object" || Array.isArray(coverage)) return coverage
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(coverage as Record<string, unknown>)) {
+    out[k] = Array.isArray(v)
+      ? v.map((entry) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry
+          const copy = { ...(entry as Record<string, unknown>) }
+          for (const key of STRIPPED_COVERAGE_ENTRY_FIELDS) delete copy[key]
+          return copy
+        })
+      : v
+  }
+  return out
+}
 
 function sanitizeReportOutput(value: unknown): unknown {
   const masked = sanitizeReportProvider(value)
   if (!masked || typeof masked !== "object" || Array.isArray(masked)) return masked
   const rec = masked as Record<string, unknown>
   const manifest = rec.manifest
-  const coverage =
+  const rawCoverage =
     manifest && typeof manifest === "object" && !Array.isArray(manifest)
       ? (manifest as Record<string, unknown>).coverage
       : undefined
+  const coverage = rawCoverage === undefined ? undefined : stripCoverageHashes(rawCoverage)
   const out: Record<string, unknown> = { ...rec }
   for (const key of STRIPPED_OUTPUT_FIELDS) delete out[key]
   if (coverage !== undefined) out.manifest = { coverage }
