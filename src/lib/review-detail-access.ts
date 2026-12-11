@@ -20,7 +20,8 @@ export function isFullCommitSha(value: string | null): value is string {
 
 // Push retries store a SHA in to_ref. Branch-comparison retries store a branch name there.
 const original = alias(reviewRecords, "original")
-const hasPushTarget = sql`case ${reviewRecords.triggerType}
+/** 记录源头是否为 push（含 push 的重试链）。用于把 push 的判重与手动审核隔开 */
+export const hasPushTarget = sql`case ${reviewRecords.triggerType}
   when 'push' then 1
   when 'retry' then exists (
     with recursive source(id, kind, parent_id) as (

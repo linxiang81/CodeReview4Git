@@ -6,6 +6,7 @@ import { parseCountsJson, type Counts } from "@/lib/ocr-stats"
 import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/lib/commit-log"
 import { resolveCommitLinkTarget, commitBrowseUrl } from "@/lib/commit-links"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
+import { reviewScopeKind } from "@/lib/review-scope"
 import { countLines, existingLineStart } from "@/lib/code-block"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
 import { Badge } from "@/components/ui/badge"
@@ -130,6 +131,8 @@ export async function ReviewDetailView({
   const categoryCounts: Counts | null = detail?.categoryCounts ?? parseCountsJson(record.categoryCounts)
   const commitSnap = parseCommitLogSnapshot(record.commitsJson)
   const commitParts = commitSnap ? commitDisplayParts(commitSnap) : null
+  // 范围形态由 review-scope 统一判定（区间 / 单提交），展示层不再各自拼条件
+  const scopeKind = reviewScopeKind(record)
 
   const statusLabel: Record<string, string> = {
     queued: "排队中",
@@ -174,22 +177,20 @@ export async function ReviewDetailView({
               <TableRow>
                 <TableHead>范围</TableHead>
                 <TableCell className="font-mono text-xs">
-                  {record.commitSha ? (
-                    // 填了起始 commit 时是区间范围（from..to），两个都显示
-                    record.fromRef ? (
-                      <>
-                        <RefCell commitTarget={commitTarget} value={record.fromRef} />
-                        {" → "}
-                        <RefCell commitTarget={commitTarget} value={record.commitSha} />
-                      </>
-                    ) : (
-                      <RefCell commitTarget={commitTarget} value={record.commitSha} />
-                    )
-                  ) : (
+                  {scopeKind === "range" ? (
                     <>
                       <RefCell commitTarget={commitTarget} value={record.fromRef} />
                       {" → "}
                       {/* toRef 原样展示（不走 formatReviewBase 的首推文案），仅 SHA 加链接 */}
+                      <RefCell commitTarget={commitTarget} value={record.toRef} label={record.toRef ?? "-"} />
+                    </>
+                  ) : record.commitSha ? (
+                    // 单提交：只有目标提交，没有起点
+                    <RefCell commitTarget={commitTarget} value={record.commitSha} />
+                  ) : (
+                    <>
+                      <RefCell commitTarget={commitTarget} value={record.fromRef} />
+                      {" → "}
                       <RefCell commitTarget={commitTarget} value={record.toRef} label={record.toRef ?? "-"} />
                     </>
                   )}

@@ -55,7 +55,8 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
     setLoading(true)
     setError(null)
     try {
-      // 复制粘贴常带首尾空白，提交前先 trim（后端也会 trim，这里trim只为让输入框即时反馈一致）
+      // 提交前 trim（后端也会 trim，这里 trim 只是不让空白字符进请求体；
+      // 输入框的值在 onBlur 时已回写为 trim 后的结果）
       const body =
         tab === "branch"
           ? { mode: "branch", fromBranch: fromBranch.trim(), toBranch: toBranch.trim() }
@@ -137,6 +138,8 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
                   placeholder="留空 = 只审目标 commit 这一次提交"
                   value={fromCommit}
                   onChange={(e) => setFromCommit(e.target.value)}
+                  // 粘贴常带首尾空白，离开输入框时回写 trim 后的值
+                  onBlur={() => setFromCommit((v) => v.trim())}
                 />
                 <p className="text-xs text-muted-foreground">
                   填写后审「起始 commit → 目标 commit」区间的全部变更，与 push 触发的审核范围一致。
@@ -149,6 +152,8 @@ export function ManualReviewButton({ projectId }: { projectId: number }) {
                   placeholder="例如 a659b9f"
                   value={toCommit}
                   onChange={(e) => setToCommit(e.target.value)}
+                  // 粘贴常带首尾空白，离开输入框时回写 trim 后的值
+                  onBlur={() => setToCommit((v) => v.trim())}
                   required
                 />
               </div>

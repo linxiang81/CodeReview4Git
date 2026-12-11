@@ -13,8 +13,9 @@ import {
 } from "@/lib/ocr-session-header"
 import { runGit, fetchProject } from "@/lib/git"
 import { resolveProjectCreds } from "@/lib/git-connections"
-import { countScopeCommits, resolveRef, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
+import { countScopeCommits, resolveRef, resolveCommitish, reviewScopeFromRecord, collectScopeCommitLog } from "@/lib/git-scope"
 import { resolveFirstPushRange } from "@/lib/git-first-push"
+import { reviewScopeKind } from "@/lib/review-scope"
 import { isZeroSha } from "@/lib/webhook-adapters"
 import { getReviewsDir, getOcrHomeDir, cleanupStaleOcrHomes } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
@@ -281,7 +282,7 @@ async function runReview(
 
   // 采集范围内提交列表快照（best-effort：失败留空，不影响审核流程）
   try {
-    const scope = reviewScopeFromRecord({ ...record, fromRef })
+    const scope = reviewScopeFromRecord({ fromRef, toRef, commitSha: record.commitSha })
     const snap = scope ? await collectScopeCommitLog(project.localPath, scope) : null
     if (snap) {
       db.update(reviewRecords)
@@ -390,26 +391,42 @@ async function runReview(
     "--concurrency",
     "4",
   ]
-  if (record.triggerType === "manual_commit" && record.commitSha && !fromRef) {
-    // 手动 commit 对比且未填起始 commit → 单提交（该提交 vs 其父提交）
-    args.push("--commit", record.commitSha)
-  } else if (fromRef && ocrToRef) {
+  // 范围形态由 review-scope 统一判定（与提交数统计、提交列表快照、三处展示层同源）：
+  //  - 区间（from+to 都有值）→ --from/--to
+  //  - 单提交（只有 commitSha）→ --commit（OCR 审该提交 vs 其父提交）
+  const scopeKind = reviewScopeKind({ fromRef, toRef: ocrToRef, commitSha: record.commitSha })
+  if (scopeKind === "commit") {
+    args.push("--commit", record.commitSha!)
+  } else if (scopeKind === "range") {
     // 分支名可能只存在于远端跟踪引用（克隆后本地分支只有 HEAD）
-    let fromEff = fromRef
-    let toEff = ocrToRef
+    let fromEff = fromRef!
+    let toEff = ocrToRef!
     if (record.triggerType === "manual_branch") {
-      const rf = await resolveRef(project.localPath, fromRef)
-      const rt = await resolveRef(project.localPath, ocrToRef)
+      const rf = await resolveRef(project.localPath, fromEff)
+      const rt = await resolveRef(project.localPath, toEff)
       if (!rf || !rt) {
-        markFailed(recordId, `无法解析分支引用: ${!rf ? fromRef : toRef}（fetch 后仍不存在）`)
+        markFailed(recordId, `无法解析分支引用: ${!rf ? fromEff : toEff}（fetch 后仍不存在）`)
         return
       }
       fromEff = rf
       toEff = rt
+    } else {
+      // commit 区间端点：先 rev-parse 成完整 SHA（短 SHA 存在歧义，且 OCR 报错
+      // 难以定位到具体端点），并确认两端点确实存在于本地仓库
+      const fromSha = await resolveCommitish(project.localPath, fromEff)
+      if (!fromSha) {
+        markFailed(recordId, `起始提交 ${fromEff.slice(0, 8)} 不存在于本地仓库`)
+        return
+      }
+      const toSha = await resolveCommitish(project.localPath, toEff)
+      if (!toSha) {
+        markFailed(recordId, `目标提交 ${toEff.slice(0, 8)} 不存在于本地仓库`)
+        return
+      }
+      fromEff = fromSha
+      toEff = toSha
     }
     args.push("--from", fromEff, "--to", toEff)
-  } else if (record.commitSha) {
-    args.push("--commit", record.commitSha)
   } else {
     markFailed(recordId, "缺少审核范围（from/to 或 commit）")
     return

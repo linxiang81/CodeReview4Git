@@ -15,6 +15,7 @@ import { CommentBreakdown } from "@/components/review-stats"
 import { Pagination } from "@/components/pagination"
 import { countScopeCommits } from "@/lib/git-scope"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
+import { formatReviewScope } from "@/lib/review-scope"
 import {
   Table,
   TableBody,
@@ -159,10 +160,6 @@ export default async function ReviewsPage(props: {
     .orderBy(asc(projects.id))
     .all()
 
-  function shortRef(ref: string | null): string {
-    return ref ? ref.slice(0, 7) : "-"
-  }
-
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">审核记录</h1>
@@ -246,11 +243,7 @@ export default async function ReviewsPage(props: {
                     )}
                   </div>
                   <div className="text-muted-foreground">
-                    {r.commitSha
-                      ? r.fromRef
-                        ? `${shortRef(r.fromRef)} → ${shortRef(r.commitSha)}`
-                        : shortRef(r.commitSha)
-                      : `${formatReviewBase(r.fromRef, true)} → ${shortRef(r.toRef)}`}
+                    {formatReviewScope(r, true, formatReviewBase)}
                   </div>
                 </TableCell>
                 <TableCell>{r.mainAuthorName ?? "-"}</TableCell>

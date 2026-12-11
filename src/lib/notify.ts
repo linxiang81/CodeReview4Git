@@ -6,6 +6,7 @@ import { getBaseUrl } from "@/lib/settings"
 import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/lib/ocr-stats"
 import { commitLine } from "@/lib/commit-info"
 import { formatReviewBase } from "@/lib/format"
+import { formatReviewScope } from "@/lib/review-scope"
 import {
   listEnabledProjectNotifyConfigs,
   listEnabledSystemNotifyConfigs,
@@ -14,10 +15,6 @@ import {
 } from "@/lib/notification-configs"
 
 type NotifyResult = { ok: boolean; message: string }
-
-function shortSha(sha: string | null): string {
-  return sha ? sha.slice(0, 7) : "-"
-}
 
 /** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / 反向代理等任意域名） */
 export function reportUrlPath(record: typeof reviewRecords.$inferSelect): string {
@@ -44,9 +41,8 @@ export function buildReviewMessage(
   const lines = [
     `**项目**: ${project.name}`,
     `**分支**: ${record.branch ?? "-"}`,
-    // 手动 commit 对比：fromRef=起始 commit、toRef=目标 commit（都落库），
-    // 未填起始 commit 时 fromRef/toRef 为空，只有 commitSha
-    `**范围**: ${record.commitSha ? (record.fromRef ? `${shortSha(record.fromRef)} → ${shortSha(record.commitSha)}` : `commit ${shortSha(record.commitSha)}`) : `${formatReviewBase(record.fromRef, true)} → ${shortSha(record.toRef)}`}`,
+    // 范围文案由 review-scope 统一判定（区间 / 单提交），与页面展示同源
+    `**范围**: ${formatReviewScope(record, true, formatReviewBase)}`,
     `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]

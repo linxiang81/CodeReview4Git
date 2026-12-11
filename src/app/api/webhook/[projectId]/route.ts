@@ -4,6 +4,7 @@ import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { parsePushPayload, verifySignature, isZeroSha } from "@/lib/webhook-adapters"
+import { hasPushTarget } from "@/lib/review-detail-access"
 import { getConnection } from "@/lib/git-connections"
 
 export const dynamic = "force-dynamic"
@@ -97,6 +98,10 @@ export async function POST(
         eq(reviewRecords.toRef, parsed.after),
         isZeroSha(parsed.before) ? eq(reviewRecords.branch, parsed.branch) : undefined,
         inArray(reviewRecords.status, ["queued", "running", "success"]),
+        // 判重只在 push 源头之间比较：手动 commit 对比也用 from_ref/to_ref 落库，
+        // 若不隔离，手动记录会挡住后续的 push 投递（push 被判 duplicate 跳过，
+        // existingId 指向手动记录）。
+        hasPushTarget,
       ),
     )
     .get()

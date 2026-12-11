@@ -1,5 +1,6 @@
 import { runGit } from "@/lib/git"
 import { parseCommitLogEntries, type CommitEntry, type CommitLogSnapshot } from "@/lib/commit-log"
+import { reviewScopeKind } from "@/lib/review-scope"
 
 /** 解析引用为可用范围端点：先按原样，再按远端跟踪引用 origin/<ref>（分支名克隆后可能只存在于远端）；失败返回 null */
 export async function resolveRef(localPath: string, ref: string): Promise<string | null> {
@@ -17,24 +18,42 @@ export async function resolveRef(localPath: string, ref: string): Promise<string
   return null
 }
 
+/**
+ * 把提交号解析为本地仓库里真实存在的 commit（返回完整 SHA）。
+ *
+ * 与 resolveRef 的区别：这里必须返回**完整 SHA**而不是原样 ref——
+ * OCR 的 --from/--to 会对传入值做 merge-base 运算，短 SHA 在歧义时可能指到别的提交。
+ * 失败返回 null（提交不存在 / 不是 commit / 仓库不可读）。
+ */
+export async function resolveCommitish(localPath: string, rev: string): Promise<string | null> {
+  const r = await runGit(["-C", localPath, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`])
+  if (r.code !== 0) return null
+  const sha = r.stdout.trim()
+  // SHA-1 是 40 位，SHA-256 是 64 位
+  return /^[0-9a-f]{40}$|^[0-9a-f]{64}$/i.test(sha) ? sha : null
+}
 /** 本次审核范围的提交列表采集范围：单提交或 from..to 区间 */
 export type CommitLogScope =
   | { kind: "commit"; sha: string }
   | { kind: "range"; from: string; to: string }
 
-/** 从审核记录推导提交列表采集范围（镜像 runReview 中 OCR args 的分支顺序）：
- *  from+to → 区间（--from/--to）；否则 manual_commit+commitSha → 单提交（--commit）；否则仅 commitSha → 单提交；都无 → null */
+/**
+ * 从审核记录推导提交列表采集范围。
+ *
+ * 判定与 OCR 参数分支（worker）、提交数统计、展示层共用 review-scope 的规则：
+ *  from+to → 区间（--from/--to）；否则有 commitSha → 单提交（--commit）；都无 → null。
+ */
 export function reviewScopeFromRecord(record: {
-  triggerType: string
   fromRef: string | null
   toRef: string | null
   commitSha: string | null
 }): CommitLogScope | null {
-  if (record.fromRef && record.toRef) {
-    return { kind: "range", from: record.fromRef, to: record.toRef }
+  const kind = reviewScopeKind(record)
+  if (kind === "range") {
+    return { kind: "range", from: record.fromRef!, to: record.toRef! }
   }
-  if (record.commitSha) {
-    return { kind: "commit", sha: record.commitSha }
+  if (kind === "commit") {
+    return { kind: "commit", sha: record.commitSha! }
   }
   return null
 }
@@ -119,26 +138,29 @@ async function countRange(localPath: string, from: string, to: string): Promise<
   return Number.isFinite(n) && n >= 0 ? n : null
 }
 
-/** 本次审核范围的提交数：from..to 计数（from==to 为 0）；仅有单提交时为 1；无法确定返回 null（best-effort，不抛错） */
+/**
+ * 本次审核范围的提交数。
+ *
+ * 判定与 OCR 参数分支、展示层共用 review-scope 的规则：
+ *  - 区间（from+to 都有值）→ from..to 计数（from==to 为 0）
+ *  - 单提交（只有 commitSha）→ 1
+ * 无法确定返回 null（best-effort，不抛错）。
+ */
 export async function countScopeCommits(
   localPath: string,
   scope: ReviewScope,
 ): Promise<number | null> {
   const { from, to, commitSha } = scope
   try {
-    if (from && to) {
+    const kind = reviewScopeKind({ fromRef: from, toRef: to, commitSha })
+    if (kind === "range") {
       if (from === to) return 0
-      const f = await resolveRef(localPath, from)
-      const t = await resolveRef(localPath, to)
+      const f = await resolveRef(localPath, from!)
+      const t = await resolveRef(localPath, to!)
       if (!f || !t) return null
       return countRange(localPath, f, t)
     }
-    if (commitSha) {
-      if (!from) return 1
-      const f = await resolveRef(localPath, from)
-      if (!f) return null
-      return countRange(localPath, f, commitSha)
-    }
+    if (kind === "commit") return 1
     return null
   } catch {
     return null
