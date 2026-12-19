@@ -128,6 +128,15 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 
 > 该地址早期版本返回的是 HTML 页面，现已改为 JSON。同址访问的自动化客户端需改读 `record.status`（旧版从页面标题读状态），详情展示请改用 `/reviews/{id}` 页面。
 
+### 自动修复 Skill（codereview4git-autofix）
+
+仓库内置 OpenCode Skill [`docs/SKILLS/codereview4git-autofix`](docs/SKILLS/codereview4git-autofix/SKILL.md)，用于让 AI 自动读取评审结果并修复中/高优先级问题（支持单次与循环模式）。新使用者可按需拷贝到自己的环境。使用前必须完成两项配置：
+
+1. **替换主机占位符**：将 `SKILL.md` 中的 `{{HOST_URL}}` 全部替换为实际部署地址（与站点 `BASE_URL` 的主机一致），即 `--noproxy` 与 `http://{{HOST_URL}}:37031` 两处。
+2. **开启匿名查看**：在「系统设置」勾选「允许匿名查看审核信息」。该 Skill 直接用 `curl` 读取 `/reviews/commit/{sha}`，未开启时未登录请求会被重定向到登录页，无法取得评审 JSON。
+
+> 如站点启用了反向代理/HTTPS，请相应调整 Skill 中的协议与端口，并保持 `--noproxy` 与主机名一致。
+
 ## 安全说明
 
 - Git 连接凭据（HTTPS 密码 / Token）、LLM API Key、加签密钥使用 AES-256-GCM 加密存储，主密钥在服务端 `.env`
