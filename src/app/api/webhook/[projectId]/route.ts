@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server"
-import { and, eq, inArray } from "drizzle-orm"
+import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { parsePushPayload, verifySignature, isZeroSha } from "@/lib/webhook-adapters"
-import { hasPushTarget } from "@/lib/review-detail-access"
 import { getConnection } from "@/lib/git-connections"
+import {
+  findLatestEffectiveReviewForCommit,
+  isEffectivelyReviewed,
+} from "@/lib/commit-dedup"
 
 export const dynamic = "force-dynamic"
 
@@ -98,25 +101,11 @@ export async function POST(
     return NextResponse.json({ ok: true, ignored: "code_review_disabled" })
   }
 
-  // 首推的全 0 before 不代表实际基准，按分支分别去重
-  const dup = db
-    .select({ id: reviewRecords.id })
-    .from(reviewRecords)
-    .where(
-      and(
-        eq(reviewRecords.projectId, projectId),
-        eq(reviewRecords.fromRef, parsed.before),
-        eq(reviewRecords.toRef, parsed.after),
-        isZeroSha(parsed.before) ? eq(reviewRecords.branch, parsed.branch) : undefined,
-        inArray(reviewRecords.status, ["queued", "running", "success"]),
-        // 判重只在 push 源头之间比较：手动 commit 对比也用 from_ref/to_ref 落库，
-        // 若不隔离，手动记录会挡住后续的 push 投递（push 被判 duplicate 跳过，
-        // existingId 指向手动记录）。
-        hasPushTarget,
-      ),
-    )
-    .get()
-  if (dup) {
+  // 同目标 commit id 去重：仅看目标提交（不看 from / 分支），
+  // 该项目下最新一条有效审核记录为「进行中 / 成功（非 partial）」时跳过自动复核。
+  // 手动分支比较/手动 commit 对比/重试不经过这里，始终照常执行。
+  const existing = findLatestEffectiveReviewForCommit(projectId, parsed.after)
+  if (existing && isEffectivelyReviewed(existing)) {
     db.insert(reviewRecords)
       .values({
         projectId,
@@ -128,12 +117,15 @@ export async function POST(
         mainAuthorEmail: parsed.pusherEmail,
         authorsJson: JSON.stringify(parsed.authors),
         status: "skipped",
-        skipReason: "duplicate",
+        skipReason: "already_reviewed",
         queuedAt: nowIso(),
         createdAt: nowIso(),
       })
       .run()
-    return NextResponse.json({ ok: true, skipped: "duplicate", existingId: dup.id }, { status: 202 })
+    return NextResponse.json(
+      { ok: true, skipped: "already_reviewed", existingId: existing.id },
+      { status: 202 },
+    )
   }
 
   const inserted = db

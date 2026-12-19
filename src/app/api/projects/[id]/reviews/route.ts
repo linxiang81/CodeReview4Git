@@ -5,6 +5,8 @@ import { projects, reviewRecords } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
 import { manualReviewSchema } from "@/lib/manual-review-schema"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
+import { resolveRef, resolveCommitish } from "@/lib/git-scope"
+import { normalizeFullCommitSha } from "@/lib/commit-dedup"
 
 const createSchema = manualReviewSchema
 
@@ -54,6 +56,16 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   if (parsed.data.mode === "branch") {
     values.fromRef = parsed.data.fromBranch
     values.toRef = parsed.data.toBranch
+    // 目标 commit id 尽早落库（复用 commit_sha 列）：排队期间 push 的
+    // 同 commit 去重才能命中这条手动分支审核。best-effort，解析不到由 worker
+    // fetch 后再解析回写；to_ref 仍保留分支名用于展示与重试。
+    try {
+      const ref = await resolveRef(project.localPath, parsed.data.toBranch)
+      const sha = ref ? await resolveCommitish(project.localPath, ref) : null
+      values.commitSha = normalizeFullCommitSha(sha)
+    } catch {
+      // 忽略：交给 worker 解析
+    }
   } else {
     // commitSha 始终记录目标提交（供「按提交查看」反查）
     values.commitSha = parsed.data.toCommit
@@ -62,6 +74,17 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
     if (parsed.data.fromCommit) {
       values.fromRef = parsed.data.fromCommit
       values.toRef = parsed.data.toCommit
+    }
+    // 短 SHA 在本仓库能解析时规范为完整 SHA，便于同 commit 去重比较
+    try {
+      const sha = await resolveCommitish(project.localPath, parsed.data.toCommit)
+      const normalized = normalizeFullCommitSha(sha)
+      if (normalized) {
+        values.commitSha = normalized
+        if (values.toRef) values.toRef = normalized
+      }
+    } catch {
+      // 忽略：交给 worker 解析
     }
   }
   const inserted = db.insert(reviewRecords).values(values).run()

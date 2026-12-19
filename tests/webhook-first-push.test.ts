@@ -59,10 +59,11 @@ it("queues a first push, deduplicates redelivery, and ignores deletion", async (
     expect(db.select().from(schema.reviewRecords).where(eq(schema.reviewRecords.id, recordId)).get()).toMatchObject({
       fromRef: zero, toRef: head, status: "queued", branch: "feature",
     })
-    expect(await (await push("feature", zero, head)).json()).toMatchObject({ skipped: "duplicate", existingId: recordId })
-    expect(await (await push("other", zero, head)).json()).toHaveProperty("recordId")
+    expect(await (await push("feature", zero, head)).json()).toMatchObject({ skipped: "already_reviewed", existingId: recordId })
+    // 只看目标 commit id：不同分支推到同一目标提交也跳过
+    expect(await (await push("other", zero, head)).json()).toMatchObject({ skipped: "already_reviewed", existingId: recordId })
     expect(await (await push("feature", head, zero)).json()).toMatchObject({ ignored: "branch_deleted" })
-    expect(notifyWorker).toHaveBeenCalledTimes(2)
+    expect(notifyWorker).toHaveBeenCalledTimes(1)
 
     const legacy = db.insert(schema.reviewRecords).values({
       projectId: id,
@@ -83,7 +84,7 @@ it("queues a first push, deduplicates redelivery, and ignores deletion", async (
     expect(db.select().from(schema.reviewRecords).where(eq(schema.reviewRecords.id, retried.recordId)).get()).toMatchObject({
       triggerType: "retry", fromRef: zero, toRef: head, status: "queued", branch: "legacy", retryOfId: legacy.id,
     })
-    expect(notifyWorker).toHaveBeenCalledTimes(3)
+    expect(notifyWorker).toHaveBeenCalledTimes(2)
   } finally {
     sqlite.close()
   }

@@ -23,6 +23,7 @@ import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
 import { diagnoseFromReport, diagnoseFromOutputText, readCoverageFailures } from "@/lib/ocr-diagnose"
+import { normalizeFullCommitSha } from "@/lib/commit-dedup"
 
 type RepoLock = {
   queue: Promise<void>
@@ -209,6 +210,30 @@ async function notifyIfDone(recordId: number) {
   }
 }
 
+/**
+ * 解析审核记录的目标 commit 完整 SHA（供同 commit 去重比较）。
+ * push 的 toRef 已是完整 SHA；手动来源的记录可能是短 SHA 或分支名，
+ * 在 fetch 后从本地仓库解析（分支名会回退尝试 origin/<branch>）。失败返回 null。
+ */
+async function resolveTargetCommitSha(
+  localPath: string,
+  record: { triggerType: string; commitSha: string | null; toRef: string | null },
+): Promise<string | null> {
+  const direct =
+    normalizeFullCommitSha(record.commitSha) ?? normalizeFullCommitSha(record.toRef)
+  if (direct) return direct
+  const candidates = [record.commitSha, record.toRef].filter(
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
+  )
+  for (const candidate of candidates) {
+    const ref = await resolveRef(localPath, candidate)
+    const sha = await resolveCommitish(localPath, ref ?? candidate)
+    const normalized = normalizeFullCommitSha(sha)
+    if (normalized) return normalized
+  }
+  return null
+}
+
 async function runReview(
   recordId: number,
   record: typeof reviewRecords.$inferSelect,
@@ -271,6 +296,25 @@ async function runReview(
     }
     fromRef = range.from
     ocrToRef = range.ocrTo
+  }
+
+  // 目标 commit id 落库（复用 commit_sha 列）：manual_commit / manual_branch
+  // （及手动来源的 retry）记录里可能只有短 SHA 或分支名，fetch 后解析为完整 SHA，
+  // 后续 push 的同 commit 去重才能按目标 commit id 命中。
+  // push 的 to_ref 已是完整 SHA；push 重试也沿用 to_ref，不写 commit_sha。
+  if (record.triggerType !== "push") {
+    const targetSha = await resolveTargetCommitSha(project.localPath, record)
+    const isPushStyleRetry =
+      record.triggerType === "retry" &&
+      record.commitSha === null &&
+      normalizeFullCommitSha(record.toRef) !== null
+    if (targetSha && !isPushStyleRetry && record.commitSha?.toLowerCase() !== targetSha) {
+      db.update(reviewRecords)
+        .set({ commitSha: targetSha })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+      record = { ...record, commitSha: targetSha }
+    }
   }
 
   // 空范围（如平台重发的测试事件 before==after）直接跳过
