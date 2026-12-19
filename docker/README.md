@@ -13,7 +13,7 @@ CodeReview4Git 的标准 Docker 镜像：`docker build` → `docker run` / `dock
 - Docker ≥ 20.10
 - Docker Compose v2（`docker compose`，即 compose-plugin；老式 `docker-compose` 亦可但未经本仓库验证）
 - 镜像内已含：Node 24、Git 2.47+（OCR 硬性要求 ≥ 2.41）、OpenSSH client、OCR CLI
-- OCR 版本由构建参数 `OCR_VERSION` 锁定，当前默认 `1.14.6`
+- OCR 版本由构建参数 `OCR_VERSION` 锁定，当前默认 `1.14.16`
 
 宿主机只需 Docker，本机不需要 Node / Git / `ocr`。
 
@@ -24,7 +24,7 @@ CodeReview4Git 的标准 Docker 镜像：`docker build` → `docker run` / `dock
 ```bash
 docker build -t codereview4git:latest .
 # 可选：指定 OCR 版本
-docker build -t codereview4git:latest --build-arg OCR_VERSION=1.14.6 .
+docker build -t codereview4git:latest --build-arg OCR_VERSION=1.14.16 .
 ```
 
 > **`-t` 不能省。** 省略 `-t` 时 Docker 不会按目录名自动命名，产物是 `<none>:<none>` 的 dangling 镜像，而 `docker images` 默认**隐藏** dangling 镜像 —— 构建明明成功，`docker images` 里却什么都看不到。只有 `docker images -a`（或构建日志里最后一层镜像的 ID）才找得到它。补 tag 不必重建：`docker tag <IMAGE_ID> codereview4git:latest`。
@@ -130,7 +130,7 @@ docker compose down -v                 # 连数据卷一起删（不可恢复，
 | `KEEP_ALIVE_TIMEOUT` | 运行期 | HTTP keep-alive 空闲超时（毫秒），镜像内固定 `1000`，与 `server.js` 一致。**不要改**：standalone `server.js` 会在 `createServer` 之后用它覆盖，通过 `docker run -e` 传入只会让行为随部署环境漂移 |
 | `TZ` | 运行期 | 时区，影响 node-cron 定时推送与日志时间，如 `Asia/Shanghai` |
 | `HOST_PORT` | compose | 宿主机映射端口，容器内仍是 37031 |
-| `OCR_VERSION` | **仅构建期** | OCR CLI 版本，默认 `1.14.6`；改后需 `--build` 重建镜像 |
+| `OCR_VERSION` | **仅构建期** | OCR CLI 版本，默认 `1.14.16`；改后需 `--build` 重建镜像 |
 | `ALLOWED_DEV_ORIGINS` | 仅开发 | `next.config.ts` 的 `allowedDevOrigins`，只在 `npm run dev` 下有意义，容器内无效 |
 | `OCR_NO_UPDATE` | 镜像内置 | 已固定为 `1`，关闭 OCR npm 启动器的后台自更新（见「OCR 说明」） |
 
@@ -214,7 +214,7 @@ docker compose ps
 
 - Build Type：**Dockerfile**
 - Dockerfile 路径：`./Dockerfile`，上下文：仓库根
-- Build Args：`OCR_VERSION=1.14.6`（可选）
+- Build Args：`OCR_VERSION=1.14.16`（可选）
 - 端口：37031
 - 卷挂载：`/app/data`（命名卷或绑定挂载皆可，**必须挂**）
 - 环境变量：`DATA_DIR=/app/data`、生产环境变量（`BASE_URL`、`CRED_MASTER_KEY`、`TZ`）

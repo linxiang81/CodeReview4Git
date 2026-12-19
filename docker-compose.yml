@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        OCR_VERSION: ${OCR_VERSION:-1.14.6}
+        OCR_VERSION: ${OCR_VERSION:-1.14.16}
     image: codereview4git:local
     container_name: codereview4git
     restart: unless-stopped
