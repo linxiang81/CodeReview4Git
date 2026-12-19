@@ -47,10 +47,10 @@ export function findLatestEffectiveReviewForCommit(projectId: number, sha: strin
       and(
         eq(reviewRecords.projectId, projectId),
         or(
-          sql`lower(${reviewRecords.commitSha}) = ${normalized}`,
+          sql`${reviewRecords.commitSha} collate nocase = ${normalized}`,
           and(
             inArray(reviewRecords.triggerType, ["push", "retry"]),
-            sql`lower(${reviewRecords.toRef}) = ${normalized}`,
+            sql`${reviewRecords.toRef} collate nocase = ${normalized}`,
           ),
         ),
         or(

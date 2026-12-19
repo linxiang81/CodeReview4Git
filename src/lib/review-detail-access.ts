@@ -41,7 +41,9 @@ end`
 
 export function getReviewCommitSha(record: typeof reviewRecords.$inferSelect) {
   if (isFullCommitSha(record.commitSha) &&
-    (record.triggerType === "manual_commit" || record.triggerType === "retry")) {
+    (record.triggerType === "manual_commit" ||
+      record.triggerType === "manual_branch" ||
+      record.triggerType === "retry")) {
     return record.commitSha.toLowerCase()
   }
   if (!isFullCommitSha(record.toRef)) return null
@@ -61,7 +63,7 @@ export function findLatestReviewByCommit(sha: string) {
   const newestManual = db.select({ id: reviewRecords.id }).from(reviewRecords)
     .where(and(
       sql`${reviewRecords.commitSha} collate nocase = ${sha}`,
-      inArray(reviewRecords.triggerType, ["manual_commit", "retry"]),
+      inArray(reviewRecords.triggerType, ["manual_commit", "manual_branch", "retry"]),
     ))
     .orderBy(desc(reviewRecords.id)).limit(1)
 

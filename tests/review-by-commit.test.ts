@@ -38,6 +38,16 @@ it("finds the newest record across commit sources and ignores branch targets", (
     expect(findLatestReviewByCommit(sha)?.id).toBe(retriedAgain.id)
     expect(getReviewCommitSha(retriedAgain)).toBe(sha)
     expect(getReviewCommitSha(branchRetry)).toBeNull()
+    // worker 解析出完整目标 SHA 后写入 manual_branch 的 commit_sha：
+    // 原记录与其 retry 在「按提交查看」里都被识别为同一提交
+    const resolvedBranch = review({ triggerType: "manual_branch", toRef: "feature", commitSha: sha })
+    expect(findLatestReviewByCommit(sha)?.id).toBe(resolvedBranch.id)
+    expect(getReviewCommitSha(resolvedBranch)).toBe(sha)
+    const resolvedBranchRetry = review({
+      triggerType: "retry", toRef: "feature", commitSha: sha, retryOfId: resolvedBranch.id,
+    })
+    expect(findLatestReviewByCommit(sha)?.id).toBe(resolvedBranchRetry.id)
+    expect(getReviewCommitSha(resolvedBranchRetry)).toBe(sha)
   } finally {
     sqlite.close()
   }

@@ -219,15 +219,21 @@ async function resolveTargetCommitSha(
   localPath: string,
   record: { triggerType: string; commitSha: string | null; toRef: string | null },
 ): Promise<string | null> {
-  const direct =
-    normalizeFullCommitSha(record.commitSha) ?? normalizeFullCommitSha(record.toRef)
-  if (direct) return direct
-  const candidates = [record.commitSha, record.toRef].filter(
-    (v): v is string => typeof v === "string" && v.trim().length > 0,
-  )
-  for (const candidate of candidates) {
-    const ref = await resolveRef(localPath, candidate)
-    const sha = await resolveCommitish(localPath, ref ?? candidate)
+  // 优先按 to_ref 解析：manual_branch（及其 retry）的 commitSha 只是入队时的
+  // 快照，排队期间分支可能前进，OCR 实际审的是 fetch 后 to_ref 的最新 tip。
+  if (record.toRef) {
+    const directTo = normalizeFullCommitSha(record.toRef)
+    if (directTo) return directTo
+    const ref = await resolveRef(localPath, record.toRef)
+    const sha = await resolveCommitish(localPath, ref ?? record.toRef)
+    const normalized = normalizeFullCommitSha(sha)
+    if (normalized) return normalized
+  }
+  const directCommit = normalizeFullCommitSha(record.commitSha)
+  if (directCommit) return directCommit
+  if (record.commitSha) {
+    const ref = await resolveRef(localPath, record.commitSha)
+    const sha = await resolveCommitish(localPath, ref ?? record.commitSha)
     const normalized = normalizeFullCommitSha(sha)
     if (normalized) return normalized
   }

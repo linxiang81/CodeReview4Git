@@ -57,8 +57,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
     values.fromRef = parsed.data.fromBranch
     values.toRef = parsed.data.toBranch
     // 目标 commit id 尽早落库（复用 commit_sha 列）：排队期间 push 的
-    // 同 commit 去重才能命中这条手动分支审核。best-effort，解析不到由 worker
-    // fetch 后再解析回写；to_ref 仍保留分支名用于展示与重试。
+    // 同 commit 去重才能命中这条手动分支审核。这里只是入队快照，worker fetch 后
+    // 会按分支最新 tip 重新解析并回写；解析不到也由 worker 解析。to_ref 仍保留
+    // 分支名用于展示与重试。
     try {
       const ref = await resolveRef(project.localPath, parsed.data.toBranch)
       const sha = ref ? await resolveCommitish(project.localPath, ref) : null
