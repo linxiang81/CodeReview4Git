@@ -19,7 +19,7 @@ import { reviewScopeKind } from "@/lib/review-scope"
 import { isZeroSha } from "@/lib/webhook-adapters"
 import { getReviewsDir, getOcrHomeDir, cleanupStaleOcrHomes } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
-import { getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
+import { getReviewConcurrency, getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
 import { diagnoseFromReport, diagnoseFromOutputText, readCoverageFailures } from "@/lib/ocr-diagnose"
@@ -462,6 +462,7 @@ async function runReview(
   const reviewsDir = getReviewsDir()
   const outputPath = path.join(reviewsDir, `${recordId}.json`)
   const timeoutMin = getReviewTimeoutMinutes()
+  const concurrency = getReviewConcurrency()
 
   const args = [
     "review",
@@ -476,7 +477,7 @@ async function runReview(
     "--timeout",
     String(timeoutMin),
     "--concurrency",
-    "4",
+    String(concurrency),
   ]
   // 范围形态由 review-scope 统一判定（与提交数统计、提交列表快照、三处展示层同源）：
   //  - 区间（from+to 都有值）→ --from/--to

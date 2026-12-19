@@ -22,6 +22,7 @@ import {
 type Settings = {
   baseUrl: string
   reviewTimeoutMinutes: string
+  reviewConcurrency: string
   reviewLanguage: string | null
   weeklyCron: string
   weeklyReportPeriod: "current" | "previous"
@@ -58,6 +59,7 @@ export function SettingsForm({
         body: JSON.stringify({
           baseUrl: s.baseUrl,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
+          reviewConcurrency: Number(s.reviewConcurrency),
           reviewLanguage: languageEdited ? s.reviewLanguage : undefined,
           weeklyCron: s.weeklyCron,
           weeklyReportPeriod: s.weeklyReportPeriod,
@@ -100,6 +102,21 @@ export function SettingsForm({
               value={s.reviewTimeoutMinutes}
               onChange={(e) => set("reviewTimeoutMinutes", e.target.value)}
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-concurrency">单次审核并行数量（默认 4，范围 1–16）</Label>
+            <Input
+              id="s-concurrency"
+              type="number"
+              min={1}
+              max={16}
+              value={s.reviewConcurrency}
+              onChange={(e) => set("reviewConcurrency", e.target.value)}
+              disabled={loading}
+            />
+            <p className="text-xs text-muted-foreground">
+              同一次审核中并行处理的文件数（OCR --concurrency）。数值越大会更快，但更消耗 LLM 并发与配额。
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="s-review-language">Open Code Review 输出语言</Label>

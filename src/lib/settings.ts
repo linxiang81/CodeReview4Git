@@ -6,6 +6,7 @@ import type { ReportPeriod } from "@/lib/report-range"
 export const SETTING_KEYS = {
   baseUrl: "BASE_URL",
   reviewTimeoutMinutes: "review_timeout_minutes",
+  reviewConcurrency: "review_concurrency",
   reviewLanguage: "review_language",
   weeklyCron: "weekly_cron",
   weeklyReportPeriod: "weekly_report_period",
@@ -39,6 +40,12 @@ export function getBaseUrl(): string {
 export function getReviewTimeoutMinutes(): number {
   const v = Number(getSettingWithDefault(SETTING_KEYS.reviewTimeoutMinutes, "120"))
   return Number.isFinite(v) && v > 0 ? v : 120
+}
+
+/** 单次审核的并行数量（OCR --concurrency）；非法/缺失回退 4。 */
+export function getReviewConcurrency(): number {
+  const v = Number(getSettingWithDefault(SETTING_KEYS.reviewConcurrency, "4"))
+  return Number.isInteger(v) && v >= 1 && v <= 16 ? v : 4
 }
 
 /** null 表示从未配置，空字符串表示已清空站点覆盖。 */

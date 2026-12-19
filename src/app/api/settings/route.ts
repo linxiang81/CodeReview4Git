@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
-import { getReportPeriod, getReviewLanguage, getSetting, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, getReviewConcurrency, getReviewLanguage, getSetting, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
 import {
   findMissingConfigIds,
   getSystemNotifyConfigIds,
@@ -21,6 +21,7 @@ export async function GET() {
     settings: {
       baseUrl: getSetting(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "",
       reviewTimeoutMinutes: getSetting(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
+      reviewConcurrency: String(getReviewConcurrency()),
       reviewLanguage: getReviewLanguage(),
       weeklyCron: getSetting(SETTING_KEYS.weeklyCron) ?? "0 23 * * 0",
       weeklyReportPeriod: getReportPeriod(),
@@ -34,6 +35,7 @@ export async function GET() {
 const putSchema = z.object({
   baseUrl: z.string().url().optional(),
   reviewTimeoutMinutes: z.number().int().min(1).max(10080).optional(),
+  reviewConcurrency: z.number().int().min(1).max(16).optional(),
   reviewLanguage: z.string()
     .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u, "审核输出语言必须为单行文本")
     .refine((value) => value === "" || value.trim().length > 0, "审核输出语言不能只包含空白字符")
@@ -91,6 +93,8 @@ export async function PUT(request: Request) {
   if (d.baseUrl !== undefined) setSetting(SETTING_KEYS.baseUrl, d.baseUrl)
   if (d.reviewTimeoutMinutes !== undefined)
     setSetting(SETTING_KEYS.reviewTimeoutMinutes, String(d.reviewTimeoutMinutes))
+  if (d.reviewConcurrency !== undefined)
+    setSetting(SETTING_KEYS.reviewConcurrency, String(d.reviewConcurrency))
   if (d.reviewLanguage !== undefined) setSetting(SETTING_KEYS.reviewLanguage, d.reviewLanguage)
   if (d.weeklyCron !== undefined) setSetting(SETTING_KEYS.weeklyCron, d.weeklyCron)
   if (d.weeklyReportPeriod !== undefined)
