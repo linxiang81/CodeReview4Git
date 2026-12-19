@@ -5,6 +5,7 @@ import { projects } from "@/db/schema"
 import {
   findLatestReviewByCommit,
   isFullCommitSha,
+  isReviewVisibleToAnonymous,
   requireReviewViewAccess,
 } from "@/lib/review-detail-access"
 import { readReportOutput } from "@/lib/report-output"
@@ -110,7 +111,7 @@ function stripInternalFields(record: Record<string, unknown>): Record<string, un
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request, ctx: RouteContext<"/reviews/commit/[commitId]">) {
-  await requireReviewViewAccess()
+  const user = await requireReviewViewAccess()
   const { commitId } = await ctx.params
 
   if (!isFullCommitSha(commitId)) {
@@ -126,7 +127,8 @@ export async function GET(request: Request, ctx: RouteContext<"/reviews/commit/[
   // 不会被这里吞掉（上方 requireReviewViewAccess 一行不改）。
   try {
     const record = findLatestReviewByCommit(commitId)
-    if (!record) {
+    // 匿名仅允许查阅最近 7 天内的审核记录；超出窗口与不存在同样返回 not_found
+    if (!record || (!user && !isReviewVisibleToAnonymous(record))) {
       return NextResponse.json(
         { error: "未找到该提交对应的审核记录", message: "not_found", commitId },
         { status: 404, headers: { "Retry-After": RETRY_AFTER, "Cache-Control": NO_CACHE } },

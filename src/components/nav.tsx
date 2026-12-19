@@ -30,7 +30,7 @@ type NavItem = {
  */
 const NAV_GROUPS: NavItem[][] = [
   [
-    { href: "/", label: "仪表盘", icon: LayoutDashboard, anonymousVisible: true },
+    { href: "/", label: "仪表盘", icon: LayoutDashboard },
     { href: "/reviews", label: "审核记录", icon: ClipboardList, anonymousVisible: true },
     { href: "/reports", label: "代码提交", icon: CalendarRange },
   ],

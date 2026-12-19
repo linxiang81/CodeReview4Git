@@ -124,7 +124,7 @@ curl -i "http://localhost:37031/reviews/commit/$(git rev-parse HEAD)"
 - 服务端异常（查库失败等）返回 HTTP 500 JSON 错误体（`message` 为 `internal_error`），带 `Retry-After: 120` 与禁止缓存头，可按该间隔重试同一地址
 - 失败与跳过的具体原因看 `record.errorMessage` / `record.skipReason`
 
-匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录（未登录跳转登录页）。原审核详情页上的「按提交查看(JSON)」链接指向此地址。
+匿名读取要求站点已开启「允许匿名查看审核信息」，默认需要登录（未登录跳转登录页）。开启后匿名仅可访问审核记录相关页面（`/reviews`、`/reviews/{id}` 与该 JSON 地址），且仅能查看最近 7 天内创建的数据；仪表盘及其他页面不向匿名开放。原审核详情页上的「按提交查看(JSON)」链接指向此地址。
 
 > 该地址早期版本返回的是 HTML 页面，现已改为 JSON。同址访问的自动化客户端需改读 `record.status`（旧版从页面标题读状态），详情展示请改用 `/reviews/{id}` 页面。
 

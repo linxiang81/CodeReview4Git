@@ -1,7 +1,10 @@
 import Link from "next/link"
+import { redirect } from "next/navigation"
 import { desc, eq, isNull, sql } from "drizzle-orm"
 import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
+import { getSessionUser } from "@/lib/auth"
+import { isAnonymousViewAllowed } from "@/lib/settings"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { LocalTime } from "@/components/local-time"
@@ -17,6 +20,9 @@ import {
 export const dynamic = "force-dynamic"
 
 export default async function DashboardPage() {
+  // 匿名仅允许查看审核记录页面，不开放仪表盘
+  const user = await getSessionUser()
+  if (!user) redirect(isAnonymousViewAllowed() ? "/reviews" : "/login")
   const db = getDb()
   // 项目数只算未归档的（已删除的项目仍保留历史审核记录，但不再是「在管项目」）
   const projectCount =

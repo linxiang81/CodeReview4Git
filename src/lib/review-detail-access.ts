@@ -6,6 +6,24 @@ import { reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
 
+/** 匿名查看审核记录的时间窗口（天）：仅允许查阅最近 7 天的数据 */
+export const ANONYMOUS_REVIEW_WINDOW_DAYS = 7
+const ANONYMOUS_REVIEW_WINDOW_MS = ANONYMOUS_REVIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000
+
+/** 匿名可查看的最早创建时间（ISO），早于该时间的审核记录匿名不可见 */
+export function anonymousReviewCutoff(nowMs: number = Date.now()): string {
+  return new Date(nowMs - ANONYMOUS_REVIEW_WINDOW_MS).toISOString()
+}
+
+/** 该审核记录在匿名查看时是否仍可见（创建时间在最近 7 天内） */
+export function isReviewVisibleToAnonymous(
+  record: { createdAt: string },
+  nowMs: number = Date.now(),
+): boolean {
+  const ts = Date.parse(record.createdAt)
+  return Number.isFinite(ts) && ts >= nowMs - ANONYMOUS_REVIEW_WINDOW_MS
+}
+
 export async function requireReviewViewAccess() {
   const user = await getSessionUser()
   if (!user && !isAnonymousViewAllowed()) redirect("/login")

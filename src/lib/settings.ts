@@ -70,7 +70,7 @@ export function getReportPeriod(): ReportPeriod {
   return getSetting(SETTING_KEYS.weeklyReportPeriod) === "previous" ? "previous" : "current"
 }
 
-/** 是否允许匿名（未登录）查看仪表盘与审核记录；默认关闭。 */
+/** 是否允许匿名（未登录）查看最近 7 天的审核记录（不含仪表盘与其他页面）；默认关闭。 */
 export function isAnonymousViewAllowed(): boolean {
   return getSetting(SETTING_KEYS.allowAnonymousView) === "true"
 }

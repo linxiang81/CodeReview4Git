@@ -108,6 +108,21 @@ it("returns 404 invalid_commit_id for a malformed SHA, with no-cache", async () 
   expect(body.message).toBe("invalid_commit_id")
 })
 
+it("hides reviews created more than 7 days ago from anonymous readers", async () => {
+  const { sqlite, db, project, sha } = makeDb()
+  try {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()
+    insertReview(db, project.id, old, sha, { mainAuthorName: "Old Author" })
+    const res = await callGet(sha)
+    expect(res.status).toBe(404)
+    const body = (await res.json()) as { message: string }
+    expect(body.message).toBe("not_found")
+    expect(JSON.stringify(body)).not.toContain("Old Author")
+  } finally {
+    sqlite.close()
+  }
+})
+
 it("returns 404 not_found with Retry-After for an unknown SHA", async () => {
   const { sqlite } = makeDb()
   try {

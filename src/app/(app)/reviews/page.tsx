@@ -5,6 +5,7 @@ import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
+import { anonymousReviewCutoff } from "@/lib/review-detail-access"
 import { parsePagingParams } from "@/lib/paging"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -68,6 +69,8 @@ export default async function ReviewsPage(props: {
 
   const db = getDb()
   const conditions = []
+  // 匿名仅允许查阅最近 7 天内的审核记录
+  if (!me) conditions.push(gte(reviewRecords.createdAt, anonymousReviewCutoff()))
   if (fromUtc) conditions.push(gte(reviewRecords.createdAt, fromUtc))
   else if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
   if (toUtc) conditions.push(lte(reviewRecords.createdAt, toUtc))
