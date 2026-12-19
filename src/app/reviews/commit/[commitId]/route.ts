@@ -9,7 +9,7 @@ import {
   requireReviewViewAccess,
 } from "@/lib/review-detail-access"
 import { readReportOutput } from "@/lib/report-output"
-import { maskSiteLlmProvider } from "@/lib/provider-mask"
+import { maskSiteLlmProvider, maskSiteLlmProviderDeep } from "@/lib/provider-mask"
 
 /**
  * 按完整提交 SHA 查询审核记录，返回 JSON（不再渲染页面）。
@@ -52,18 +52,6 @@ const NO_CACHE = "private, no-cache, no-store, max-age=0, must-revalidate"
  * 用 delete 而不是解构剔除：解构出的未使用变量会被 eslint 的
  * no-unused-vars 报出来（该规则默认 ignoreRestSiblings=false）。
  */
-/** 递归掩码报告 JSON 所有字符串里的 site-llm-<id>（各层嵌套同理，掩码在精简删除之前执行） */
-function sanitizeReportProvider(value: unknown): unknown {
-  if (typeof value === "string") return maskSiteLlmProvider(value)
-  if (Array.isArray(value)) return value.map(sanitizeReportProvider)
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = sanitizeReportProvider(v)
-    return out
-  }
-  return value
-}
-
 /**
  * 精简报告：删顶层诊断/统计字段，只留 code review 消费需要的内容。
  *
@@ -79,7 +67,8 @@ function sanitizeReportProvider(value: unknown): unknown {
 const STRIPPED_OUTPUT_FIELDS = ["llm", "summary", "tool_calls", "groups", "session_id", "retry_report", "manifest"]
 
 function sanitizeReportOutput(value: unknown): unknown {
-  const masked = sanitizeReportProvider(value)
+  // 掩码在精简删除之前执行（递归覆盖各层字符串）
+  const masked = maskSiteLlmProviderDeep(value)
   if (!masked || typeof masked !== "object" || Array.isArray(masked)) return masked
   const rec = masked as Record<string, unknown>
   const out: Record<string, unknown> = { ...rec }

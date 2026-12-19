@@ -22,30 +22,10 @@ import { RetryButton } from "@/components/retry-button"
 import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
 import { readFile } from "node:fs/promises"
-import { maskSiteLlmProvider } from "@/lib/provider-mask"
+import { maskSiteLlmProvider, maskSiteLlmProviderDeep } from "@/lib/provider-mask"
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
-}
-
-/** 匿名查看时对报告中的内部 provider id 做脱敏（与 /reviews/commit/[commitId] 的 provider 掩码一致） */
-function maskReportDetail(detail: ReportDetail): ReportDetail {
-  const mask = (s: string) => maskSiteLlmProvider(s)
-  const maskComment = (c: ReportDetail["comments"][number]) => ({
-    ...c,
-    content: mask(c.content),
-    existingCode: c.existingCode ? mask(c.existingCode) : null,
-    suggestionCode: c.suggestionCode ? mask(c.suggestionCode) : null,
-  })
-  return {
-    ...detail,
-    meta: {
-      ...detail.meta,
-      message: detail.meta.message ? mask(detail.meta.message) : null,
-    },
-    comments: detail.comments.map(maskComment),
-    groups: detail.groups.map((g) => ({ ...g, comments: g.comments.map(maskComment) })),
-  }
 }
 
 function StatItem({ label, value }: { label: string; value: string }) {
@@ -115,7 +95,8 @@ export async function ReviewDetailView({
   if (record.reportPath) {
     try {
       detail = parseReportDetail(JSON.parse(await readFile(record.reportPath, "utf8")))
-      if (detail && !signedIn) detail = maskReportDetail(detail)
+      // 匿名查看时对报告所有字符串递归脱敏内部 provider id（与 /reviews/commit/[commitId] 共用深度掩码）
+      if (detail && !signedIn) detail = maskSiteLlmProviderDeep(detail)
     } catch {
       detail = null
     }
