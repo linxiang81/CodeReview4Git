@@ -527,7 +527,7 @@ export function ProjectDialog({
               </p>
             </div>
             <div className="flex h-9 items-center justify-between">
-              <Label htmlFor="pd-status">自动审核</Label>
+              <Label htmlFor="pd-status">接收 Webhook 推送</Label>
               <Switch
                 id="pd-status"
                 checked={status === "active"}

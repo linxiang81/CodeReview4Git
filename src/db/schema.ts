@@ -99,6 +99,8 @@ export const projects = sqliteTable("projects", {
   reviewMerge: integer("review_merge", { mode: "boolean" }).notNull().default(false),
   llmConfigId: integer("llm_config_id").references(() => llmConfigs.id),
   status: text("status", { enum: ["active", "disabled"] }).notNull().default("active"),
+  /** 是否开启代码审核（默认开启）。关闭后 webhook/手动/重试均不再发起审核 */
+  codeReviewEnabled: integer("code_review_enabled", { mode: "boolean" }).notNull().default(true),
   localPath: text("local_path"),
   createdAt: text("created_at").notNull(),
   /** 非空 = 已归档（删除但保留历史审核记录）；null = 正常项目 */
