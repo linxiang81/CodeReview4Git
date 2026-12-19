@@ -9,6 +9,7 @@ import { resolveProjectCreds } from "@/lib/git-connections"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
+import { PROJECT_BUSY_MESSAGE, ProjectBusyError, withProjectLock } from "@/lib/project-lock"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -20,6 +21,13 @@ async function guard() {
     const status = e instanceof AuthError ? e.status : 500
     return NextResponse.json({ error: (e as Error).message }, { status })
   }
+}
+
+function busyResponse(e: unknown) {
+  if (e instanceof ProjectBusyError) {
+    return NextResponse.json({ error: PROJECT_BUSY_MESSAGE }, { status: 409 })
+  }
+  throw e
 }
 
 const patchSchema = z.object({
@@ -124,31 +132,42 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
   // 仅供「取消创建」回滚使用，UI 的「删除」按钮不暴露这个入口。
   const url = new URL(request.url)
   if (url.searchParams.get("purge") === "1") {
-    // 先注销平台 webhook（用现有凭据）：项目行删掉后就再也注销不掉了，
-    // 平台侧的 hook 会一直往这里投递。
-    let hookWarning: string | null = null
     try {
-      const { unregisterWebhook } = await import("@/lib/platforms")
-      const hook = await unregisterWebhook(project)
-      if (!hook.ok) hookWarning = hook.message
+      return await withProjectLock(projectId, async () => {
+        // 先注销平台 webhook（用现有凭据）：项目行删掉后就再也注销不掉了，
+        // 平台侧的 hook 会一直往这里投递。
+        let hookWarning: string | null = null
+        try {
+          const { unregisterWebhook } = await import("@/lib/platforms")
+          const hook = await unregisterWebhook(project)
+          if (!hook.ok) hookWarning = hook.message
+        } catch (e) {
+          hookWarning = (e as Error).message
+        }
+        const { purgeProject } = await import("@/lib/project-deletion")
+        const result = purgeProject(projectId, db)
+        if (project.localPath) {
+          try {
+            fs.rmSync(project.localPath, { recursive: true, force: true })
+          } catch {
+            // 目录删不掉不影响数据一致性
+          }
+        }
+        return NextResponse.json({ ok: true, purged: true, hookWarning, ...result })
+      })
     } catch (e) {
-      hookWarning = (e as Error).message
+      return busyResponse(e)
     }
-    const { purgeProject } = await import("@/lib/project-deletion")
-    const result = purgeProject(projectId, db)
-    if (project.localPath) {
-      try {
-        fs.rmSync(project.localPath, { recursive: true, force: true })
-      } catch {
-        // 目录删不掉不影响数据一致性
-      }
-    }
-    return NextResponse.json({ ok: true, purged: true, hookWarning, ...result })
   }
 
   // 默认：归档式删除 —— 保留历史审核记录，只清理凭据 / webhook / 本地克隆目录
   const { archiveProject } = await import("@/lib/project-deletion")
-  const result = await archiveProject(projectId, db)
+  let result
+  try {
+    result = await archiveProject(projectId, db)
+  } catch (e) {
+    return busyResponse(e)
+  }
   return NextResponse.json({
     ok: true,
     archived: result.archived,
@@ -199,8 +218,14 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
         { status: 400 },
       )
     }
-    const result = await fetchProject(project.gitUrl, creds, project.localPath)
-    return NextResponse.json(result)
+    try {
+      const result = await withProjectLock(projectId, () =>
+        fetchProject(project.gitUrl, creds, project.localPath!),
+      )
+      return NextResponse.json(result)
+    } catch (e) {
+      return busyResponse(e)
+    }
   }
   if (body.action === "clone") {
     if (project.localPath && fs.existsSync(path.join(project.localPath, ".git"))) {
@@ -213,11 +238,17 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
       )
     }
     const destPath = path.join(getReposDir(), project.slug)
-    const result = await cloneProject(project.gitUrl, creds, destPath)
-    if (result.ok) {
-      db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
+    try {
+      const result = await withProjectLock(projectId, () =>
+        cloneProject(project.gitUrl, creds, destPath),
+      )
+      if (result.ok) {
+        db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
+      }
+      return NextResponse.json(result)
+    } catch (e) {
+      return busyResponse(e)
     }
-    return NextResponse.json(result)
   }
   if (body.action === "sync" && project.localPath) {
     const r = await runGit(["-C", project.localPath, "status", "--porcelain"])

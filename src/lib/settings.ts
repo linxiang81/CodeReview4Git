@@ -7,6 +7,7 @@ export const SETTING_KEYS = {
   baseUrl: "BASE_URL",
   reviewTimeoutMinutes: "review_timeout_minutes",
   reviewConcurrency: "review_concurrency",
+  reviewMaxParallel: "review_max_parallel",
   reviewLanguage: "review_language",
   weeklyCron: "weekly_cron",
   weeklyReportPeriod: "weekly_report_period",
@@ -46,6 +47,17 @@ export function getReviewTimeoutMinutes(): number {
 export function getReviewConcurrency(): number {
   const v = Number(getSettingWithDefault(SETTING_KEYS.reviewConcurrency, "4"))
   return Number.isInteger(v) && v >= 1 && v <= 16 ? v : 4
+}
+
+/** 解析全局并行审核上限；非法/缺失回退 2。 */
+export function parseReviewMaxParallel(raw: string | null): number {
+  const v = Number(raw ?? "2")
+  return Number.isInteger(v) && v >= 1 && v <= 16 ? v : 2
+}
+
+/** 全局同时运行的审核条数；非法/缺失回退 2。 */
+export function getReviewMaxParallel(): number {
+  return parseReviewMaxParallel(getSetting(SETTING_KEYS.reviewMaxParallel))
 }
 
 /** null 表示从未配置，空字符串表示已清空站点覆盖。 */

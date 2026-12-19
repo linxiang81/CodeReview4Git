@@ -23,6 +23,7 @@ type Settings = {
   baseUrl: string
   reviewTimeoutMinutes: string
   reviewConcurrency: string
+  reviewMaxParallel: string
   reviewLanguage: string | null
   weeklyCron: string
   weeklyReportPeriod: "current" | "previous"
@@ -60,6 +61,7 @@ export function SettingsForm({
           baseUrl: s.baseUrl,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
           reviewConcurrency: Number(s.reviewConcurrency),
+          reviewMaxParallel: Number(s.reviewMaxParallel),
           reviewLanguage: languageEdited ? s.reviewLanguage : undefined,
           weeklyCron: s.weeklyCron,
           weeklyReportPeriod: s.weeklyReportPeriod,
@@ -116,6 +118,23 @@ export function SettingsForm({
             />
             <p className="text-xs text-muted-foreground">
               同一次审核中并行处理的文件数（OCR --concurrency）。数值越大会更快，但更消耗 LLM 并发与配额。
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-max-parallel">最大并行审核数（默认 2，范围 1–16）</Label>
+            <Input
+              id="s-max-parallel"
+              type="number"
+              min={1}
+              max={16}
+              value={s.reviewMaxParallel}
+              onChange={(e) => set("reviewMaxParallel", e.target.value)}
+              disabled={loading}
+              aria-describedby="s-max-parallel-help"
+            />
+            <p id="s-max-parallel-help" className="text-xs text-muted-foreground">
+              不同项目的审核可以同时进行；同一项目的审核始终按排队顺序逐条串行执行。默认值为 2。
+              总并发约为「最大并行审核数 × 单次审核并行数量」，两者都在本页配置，请结合 LLM 配额调整。
             </p>
           </div>
           <div className="space-y-2">

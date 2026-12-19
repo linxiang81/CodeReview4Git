@@ -19,44 +19,31 @@ import { reviewScopeKind } from "@/lib/review-scope"
 import { isZeroSha } from "@/lib/webhook-adapters"
 import { getReviewsDir, getOcrHomeDir, cleanupStaleOcrHomes } from "@/lib/data-dir"
 import { pathToRepoDir } from "@/lib/slug"
-import { getReviewConcurrency, getReviewLanguage, getReviewTimeoutMinutes } from "@/lib/settings"
+import { getReviewConcurrency, getReviewLanguage, getReviewMaxParallel, getReviewTimeoutMinutes } from "@/lib/settings"
 import { aggregateComments } from "@/lib/ocr-stats"
 import { parseGitShowOutput } from "@/lib/commit-info"
 import { diagnoseFromReport, diagnoseFromOutputText, readCoverageFailures } from "@/lib/ocr-diagnose"
 import { normalizeFullCommitSha } from "@/lib/commit-dedup"
+import { isProjectLocked, tryLockProject } from "@/lib/project-lock"
 
-type RepoLock = {
-  queue: Promise<void>
+type WorkerState = {
+  running: boolean
+  wake?: () => void
+  inFlight: number
+  activeProjects: Set<number>
 }
 
 const globalState = globalThis as typeof globalThis & {
-  __cr4g_worker?: { running: boolean; wake?: () => void }
-  __cr4g_repoLocks?: Map<number, RepoLock>
-}
-
-function repoLocks(): Map<number, RepoLock> {
-  if (!globalState.__cr4g_repoLocks) globalState.__cr4g_repoLocks = new Map()
-  return globalState.__cr4g_repoLocks
-}
-
-export function withRepoLock<T>(projectId: number, fn: () => Promise<T>): Promise<T> {
-  const locks = repoLocks()
-  let lock = locks.get(projectId)
-  if (!lock) {
-    lock = { queue: Promise.resolve() }
-    locks.set(projectId, lock)
-  }
-  const result = lock.queue.then(fn)
-  lock.queue = result.then(
-    () => undefined,
-    () => undefined,
-  )
-  return result
+  __cr4g_worker?: WorkerState
 }
 
 export function startWorker() {
   if (!globalState.__cr4g_worker) {
-    globalState.__cr4g_worker = { running: false }
+    globalState.__cr4g_worker = {
+      running: false,
+      inFlight: 0,
+      activeProjects: new Set(),
+    }
   }
   const state = globalState.__cr4g_worker
   if (!state.running) {
@@ -94,17 +81,48 @@ function recoverInterrupted() {
 async function loop() {
   const state = globalState.__cr4g_worker!
   for (;;) {
-    const record = takeNextQueued()
-    if (record) {
-      try {
-        await processRecord(record.id)
-      } catch (e) {
-        markFailed(record.id, `worker 异常: ${(e as Error).message}`)
-      }
-      continue
-    }
+    schedule(state)
     await waitForWake(state, 5000)
   }
+}
+
+/** 有空槽就派发：项目已被审核或其他仓库操作占用时跳过，取最老的可用记录。 */
+function schedule(state: WorkerState) {
+  for (;;) {
+    const limit = getReviewMaxParallel()
+    if (state.inFlight >= limit) return
+    const record = takeNextQueued(state)
+    if (!record) return
+    const release = tryLockProject(record.projectId)
+    if (!release) {
+      // takeNextQueued 已过滤锁占用；走到这里说明期间被占用，等下次唤醒
+      return
+    }
+    state.activeProjects.add(record.projectId)
+    state.inFlight += 1
+    void runTask(record.id, record.projectId, state, release)
+  }
+}
+
+async function runTask(
+  recordId: number,
+  projectId: number,
+  state: WorkerState,
+  release: () => void,
+) {
+  let shouldNotify = false
+  try {
+    shouldNotify = await processRecord(recordId)
+  } catch (e) {
+    markFailed(recordId, `worker 异常: ${(e as Error).message}`)
+  } finally {
+    // 先释放项目锁/槽位再发通知：通知走网络，不应阻塞同项目后续审核与仓库操作
+    release()
+    state.activeProjects.delete(projectId)
+    state.inFlight -= 1
+    notifyWorker()
+  }
+  if (shouldNotify) await notifyIfDone(recordId)
 }
 
 function waitForWake(state: { wake?: () => void }, ms: number): Promise<void> {
@@ -128,15 +146,29 @@ function waitForWake(state: { wake?: () => void }, ms: number): Promise<void> {
   })
 }
 
-function takeNextQueued(): { id: number } | null {
+/**
+ * 取最老的可用记录。项目被占用时只跳过该项目的记录，不阻塞其他项目；
+ * 项目在跑期间其记录都不会被选中，因此持续入队也不会饿死更老的其他项目任务。
+ */
+export function pickNextQueued(
+  rows: { id: number; projectId: number }[],
+  activeProjects: Set<number>,
+  locked: (projectId: number) => boolean,
+): { id: number; projectId: number } | null {
+  return (
+    rows.find((r) => !activeProjects.has(r.projectId) && !locked(r.projectId)) ?? null
+  )
+}
+
+function takeNextQueued(state: WorkerState): { id: number; projectId: number } | null {
   const db = getDb()
-  const row = db
-    .select({ id: reviewRecords.id })
+  const rows = db
+    .select({ id: reviewRecords.id, projectId: reviewRecords.projectId })
     .from(reviewRecords)
     .where(eq(reviewRecords.status, "queued"))
     .orderBy(reviewRecords.id)
-    .get()
-  return row ?? null
+    .all()
+  return pickNextQueued(rows, state.activeProjects, isProjectLocked)
 }
 
 function markFailed(recordId: number, message: string) {
@@ -147,18 +179,18 @@ function markFailed(recordId: number, message: string) {
     .run()
 }
 
-async function processRecord(recordId: number) {
+async function processRecord(recordId: number): Promise<boolean> {
   const db = getDb()
   const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
-  if (!record) return
+  if (!record) return false
   const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()
   if (!project) {
     markFailed(recordId, "关联项目不存在")
-    return
+    return false
   }
   if (project.deletedAt) {
     markFailed(recordId, "项目已删除")
-    return
+    return false
   }
   // 开关只控制自动审核（push 触发）；手动审核与重试照常执行
   if (record.triggerType === "push" && !project.codeReviewEnabled) {
@@ -167,7 +199,7 @@ async function processRecord(recordId: number) {
       .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
       .where(eq(reviewRecords.id, recordId))
       .run()
-    return
+    return false
   }
   // 条件更新领取任务：若记录在 takeNextQueued 之后已被关闭开关/归档标为 skipped，
   // 这里 changes !== 1，直接放弃，避免执行一条已跳过的记录
@@ -176,18 +208,16 @@ async function processRecord(recordId: number) {
     .set({ status: "running", startedAt: nowIso() })
     .where(and(eq(reviewRecords.id, recordId), eq(reviewRecords.status, "queued")))
     .run()
-  if (claimed.changes !== 1) return
+  if (claimed.changes !== 1) return false
 
   try {
-    await withRepoLock(project.id, async () => {
-      await runReview(recordId, record, project)
-    })
+    await runReview(recordId, record, project)
   } catch (e) {
     markFailed(recordId, `审核执行失败: ${(e as Error).message}`)
-    return
+    return false
   }
 
-  await notifyIfDone(recordId)
+  return true
 }
 
 async function notifyIfDone(recordId: number) {

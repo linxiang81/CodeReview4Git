@@ -7,6 +7,7 @@ import { nowIso } from "@/lib/auth"
 import { cloneProject, fetchProject, makeWebhookSecret } from "@/lib/git"
 import { getConnection, resolveCreds } from "@/lib/git-connections"
 import { getReposDir } from "@/lib/data-dir"
+import { withProjectLock } from "@/lib/project-lock"
 
 /**
  * 项目删除语义：**归档式删除**。
@@ -65,6 +66,10 @@ export async function archiveProject(
   projectId: number,
   db: Db = getDb(),
 ): Promise<ArchiveResult> {
+  return withProjectLock(projectId, () => archiveProjectLocked(projectId, db))
+}
+
+async function archiveProjectLocked(projectId: number, db: Db): Promise<ArchiveResult> {
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) throw new Error("项目不存在")
   if (project.deletedAt) throw new Error("项目已删除")
@@ -208,6 +213,14 @@ export async function restoreProject(
   projectId: number,
   input: RestoreInput,
   db: Db = getDb(),
+): Promise<RestoreResult> {
+  return withProjectLock(projectId, () => restoreProjectLocked(projectId, input, db))
+}
+
+async function restoreProjectLocked(
+  projectId: number,
+  input: RestoreInput,
+  db: Db,
 ): Promise<RestoreResult> {
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
   if (!project) throw new Error("项目不存在")

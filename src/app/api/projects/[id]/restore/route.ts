@@ -6,6 +6,7 @@ import { projects } from "@/db/schema"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { findMissingConfigIds } from "@/lib/notification-configs"
 import { restoreProject } from "@/lib/project-deletion"
+import { PROJECT_BUSY_MESSAGE, ProjectBusyError } from "@/lib/project-lock"
 
 const restoreSchema = z.object({
   gitConnectionId: z.number().int().positive(),
@@ -55,7 +56,15 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
     }
   }
 
-  const result = await restoreProject(projectId, data, db)
+  let result
+  try {
+    result = await restoreProject(projectId, data, db)
+  } catch (e) {
+    if (e instanceof ProjectBusyError) {
+      return NextResponse.json({ error: PROJECT_BUSY_MESSAGE }, { status: 409 })
+    }
+    throw e
+  }
   if (!result.ok) {
     return NextResponse.json({ error: result.message, ok: false }, { status: 400 })
   }
