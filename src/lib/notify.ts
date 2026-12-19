@@ -39,7 +39,6 @@ export function buildReviewMessage(
           ? "⏭️ 跳过"
           : record.status
   const lines = [
-    `**项目**: ${project.name}`,
     `**分支**: ${record.branch ?? "-"}`,
     // 范围文案由 review-scope 统一判定（区间 / 单提交），与页面展示同源
     `**范围**: ${formatReviewScope(record, true, formatReviewBase)}`,

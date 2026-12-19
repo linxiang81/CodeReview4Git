@@ -87,8 +87,8 @@ export async function ReviewDetailView({
     .from(projects)
     .where(eq(projects.id, record.projectId))
     .get()
-  // 推导 commit 浏览页链接：http(s) 仓库用 gitUrl；不可用为 null
-  const commitTarget = project ? resolveCommitLinkTarget(project) : null
+  // 推导 commit 浏览页链接：http(s) 仓库用 gitUrl；不可用/匿名时为 null（匿名不暴露 commit 链接）
+  const commitTarget = signedIn && project ? resolveCommitLinkTarget(project) : null
 
   let detail: ReportDetail | null = null
   if (record.reportPath) {
@@ -197,13 +197,15 @@ export async function ReviewDetailView({
                   )}
                 </TableCell>
               </TableRow>
-              <TableRow>
-                <TableHead>提交人</TableHead>
-                <TableCell>
-                  {record.mainAuthorName ?? "-"}
-                  {record.mainAuthorEmail ? ` (${record.mainAuthorEmail})` : ""}
-                </TableCell>
-              </TableRow>
+              {signedIn && (
+                <TableRow>
+                  <TableHead>提交人</TableHead>
+                  <TableCell>
+                    {record.mainAuthorName ?? "-"}
+                    {record.mainAuthorEmail ? ` (${record.mainAuthorEmail})` : ""}
+                  </TableCell>
+                </TableRow>
+              )}
               <TableRow>
                 <TableHead>评论数</TableHead>
                 <TableCell>{record.commentsCount ?? "-"}</TableCell>
@@ -283,8 +285,7 @@ export async function ReviewDetailView({
             <CardTitle className="text-base">审核报告</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <StatItem label="模型" value={detail.meta.model ?? "-"} />
+            <div className="grid gap-3 sm:grid-cols-3">
               <StatItem
                 label="耗时"
                 value={detail.tokens.elapsed ?? (detail.summary.elapsedMs ? formatDurationMs(detail.summary.elapsedMs) : "-")}
@@ -304,12 +305,15 @@ export async function ReviewDetailView({
                 <StatItem label="豁免" value={String(detail.coverage.waived)} />
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <StatItem label="输入 Tokens" value={formatTokens(detail.tokens.input)} />
-              <StatItem label="输出 Tokens" value={formatTokens(detail.tokens.output)} />
-              <StatItem label="缓存读取 Tokens" value={formatTokens(detail.tokens.cacheRead)} />
-              <StatItem label="合计 Tokens" value={formatTokens(detail.tokens.total)} />
-            </div>
+            {signedIn && (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <StatItem label="模型" value={detail.meta.model ?? "-"} />
+                <StatItem label="输入 Tokens" value={formatTokens(detail.tokens.input)} />
+                <StatItem label="输出 Tokens" value={formatTokens(detail.tokens.output)} />
+                <StatItem label="缓存读取 Tokens" value={formatTokens(detail.tokens.cacheRead)} />
+                <StatItem label="合计 Tokens" value={formatTokens(detail.tokens.total)} />
+              </div>
+            )}
             <div className="space-y-2">
               <h3 className="text-sm font-medium">评论 ({detail.comments.length})</h3>
               {detail.comments.length === 0 ? (
