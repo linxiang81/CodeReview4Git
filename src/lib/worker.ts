@@ -122,7 +122,13 @@ async function runTask(
     state.inFlight -= 1
     notifyWorker()
   }
-  if (shouldNotify) await notifyIfDone(recordId)
+  if (shouldNotify) {
+    try {
+      await notifyIfDone(recordId)
+    } catch (e) {
+      console.error(`[notify] 记录 ${recordId} 通知发送失败`, e)
+    }
+  }
 }
 
 function waitForWake(state: { wake?: () => void }, ms: number): Promise<void> {

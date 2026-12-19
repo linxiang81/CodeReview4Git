@@ -1,12 +1,11 @@
 "use client"
 
 import { ChevronDown } from "lucide-react"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -70,7 +69,6 @@ export function NotifyConfigMultiSelect({
         <button
           type="button"
           id={`${idPrefix}-trigger`}
-          aria-label="选择通知配置"
           className={cn(
             "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-left text-sm shadow-sm ring-offset-background transition-colors focus:outline-none focus:ring-1 focus:ring-ring data-[state=open]:ring-1 data-[state=open]:ring-ring",
           )}
@@ -100,11 +98,10 @@ export function NotifyConfigMultiSelect({
         {visible.map((o) => {
           const id = `${idPrefix}-${o.id}`
           return (
-            <DropdownMenuItem
+            <DropdownMenuCheckboxItem
               key={o.id}
               id={id}
-              role="menuitemcheckbox"
-              aria-checked={selected.has(o.id)}
+              checked={selected.has(o.id)}
               onSelect={(e) => {
                 e.preventDefault()
                 toggle(o.id, !selected.has(o.id))
@@ -114,12 +111,6 @@ export function NotifyConfigMultiSelect({
                 !o.enabled && "opacity-70",
               )}
             >
-              <Checkbox
-                checked={selected.has(o.id)}
-                tabIndex={-1}
-                aria-hidden="true"
-                className="pointer-events-none"
-              />
               <span className="truncate font-medium">{o.name}</span>
               <Badge variant="outline" className="shrink-0">
                 {PLATFORM_LABEL[o.platform]}
@@ -129,7 +120,7 @@ export function NotifyConfigMultiSelect({
                   已停用
                 </Badge>
               )}
-            </DropdownMenuItem>
+            </DropdownMenuCheckboxItem>
           )
         })}
       </DropdownMenuContent>
