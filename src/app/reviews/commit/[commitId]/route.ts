@@ -9,6 +9,7 @@ import {
   requireReviewViewAccess,
 } from "@/lib/review-detail-access"
 import { readReportOutput } from "@/lib/report-output"
+import { maskSiteLlmProvider } from "@/lib/provider-mask"
 
 /**
  * 按完整提交 SHA 查询审核记录，返回 JSON（不再渲染页面）。
@@ -51,12 +52,6 @@ const NO_CACHE = "private, no-cache, no-store, max-age=0, must-revalidate"
  * 用 delete 而不是解构剔除：解构出的未使用变量会被 eslint 的
  * no-unused-vars 报出来（该规则默认 ignoreRestSiblings=false）。
  */
-const SITE_LLM_PROVIDER_RE = /site-llm-\d+/g
-
-function maskSiteLlmProvider(text: string): string {
-  return text.replace(SITE_LLM_PROVIDER_RE, "site-llm")
-}
-
 /** 递归掩码报告 JSON 所有字符串里的 site-llm-<id>（各层嵌套同理，掩码在精简删除之前执行） */
 function sanitizeReportProvider(value: unknown): unknown {
   if (typeof value === "string") return maskSiteLlmProvider(value)

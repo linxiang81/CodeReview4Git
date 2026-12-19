@@ -22,6 +22,7 @@ import { RetryButton } from "@/components/retry-button"
 import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
 import { readFile } from "node:fs/promises"
+import { maskSiteLlmProvider } from "@/lib/provider-mask"
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
@@ -132,6 +133,11 @@ export async function ReviewDetailView({
   const commitParts = commitSnap ? commitDisplayParts(commitSnap) : null
   // 范围形态由 review-scope 统一判定（区间 / 单提交），展示层不再各自拼条件
   const scopeKind = reviewScopeKind(record)
+  // 匿名查看时隐藏内部 LLM 配置 id（与 /reviews/commit/[commitId] 的脱敏策略一致）
+  const displayErrorMessage =
+    record.errorMessage && signedIn ? record.errorMessage : record.errorMessage ? maskSiteLlmProvider(record.errorMessage) : record.errorMessage
+  const displaySkipReason =
+    record.skipReason && signedIn ? record.skipReason : record.skipReason ? maskSiteLlmProvider(record.skipReason) : record.skipReason
 
   const statusLabel: Record<string, string> = {
     queued: "排队中",
@@ -228,15 +234,15 @@ export async function ReviewDetailView({
               </TableRow>
             </TableBody>
           </Table>
-          {record.status === "failed" && record.errorMessage && (
-            <p className="text-sm text-destructive">失败原因: {record.errorMessage}</p>
+          {record.status === "failed" && displayErrorMessage && (
+            <p className="text-sm text-destructive">失败原因: {displayErrorMessage}</p>
           )}
-          {record.status === "success" && record.errorMessage && (
+          {record.status === "success" && displayErrorMessage && (
             // partial：报告可用，但有文件未覆盖成功（OCR v1.14.6 起 partial 也非 0 退出）
-            <p className="text-sm text-muted-foreground">提示: {record.errorMessage}</p>
+            <p className="text-sm text-muted-foreground">提示: {displayErrorMessage}</p>
           )}
-          {record.status === "skipped" && record.skipReason && (
-            <p className="text-sm text-muted-foreground">跳过原因: {record.skipReason}</p>
+          {record.status === "skipped" && displaySkipReason && (
+            <p className="text-sm text-muted-foreground">跳过原因: {displaySkipReason}</p>
           )}
           {!hasReport && (
             <StatsSummary

@@ -16,6 +16,7 @@ import { CommentBreakdown } from "@/components/review-stats"
 import { Pagination } from "@/components/pagination"
 import { countScopeCommits } from "@/lib/git-scope"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
+import { maskSiteLlmProvider } from "@/lib/provider-mask"
 import { formatReviewScope } from "@/lib/review-scope"
 import {
   Table,
@@ -168,10 +169,12 @@ export default async function ReviewsPage(props: {
       <h1 className="text-xl font-semibold">审核记录</h1>
       <form className="flex flex-wrap items-end gap-3" method="get">
         <DateRangeFilter from={from} to={to} fromUtc={fromUtc} toUtc={toUtc} />
-        <div className="space-y-1">
-          <label className="text-xs text-muted-foreground" htmlFor="f-author">提交人（姓名/邮箱）</label>
-          <Input id="f-author" name="author" placeholder="模糊匹配" defaultValue={author} className="h-9 w-44" />
-        </div>
+        {me && (
+          <div className="space-y-1">
+            <label className="text-xs text-muted-foreground" htmlFor="f-author">提交人（姓名/邮箱）</label>
+            <Input id="f-author" name="author" placeholder="模糊匹配" defaultValue={author} className="h-9 w-44" />
+          </div>
+        )}
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground" htmlFor="f-project">项目</label>
           <select
@@ -217,7 +220,7 @@ export default async function ReviewsPage(props: {
               <TableHead>项目</TableHead>
               <TableHead>触发</TableHead>
               <TableHead>分支 / 范围</TableHead>
-              <TableHead>提交人</TableHead>
+              {me && <TableHead>提交人</TableHead>}
               <TableHead>状态</TableHead>
               <TableHead>评论数</TableHead>
               <TableHead>评审时长</TableHead>
@@ -228,7 +231,7 @@ export default async function ReviewsPage(props: {
           <TableBody>
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={10} className="text-center text-muted-foreground">
+                <TableCell colSpan={me ? 10 : 9} className="text-center text-muted-foreground">
                   暂无记录
                 </TableCell>
               </TableRow>
@@ -249,7 +252,7 @@ export default async function ReviewsPage(props: {
                     {formatReviewScope(r, true, formatReviewBase)}
                   </div>
                 </TableCell>
-                <TableCell>{r.mainAuthorName ?? "-"}</TableCell>
+                {me && <TableCell>{r.mainAuthorName ?? "-"}</TableCell>}
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
                     <Badge variant={statusVariant(r.status)}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
@@ -259,13 +262,19 @@ export default async function ReviewsPage(props: {
                       </span>
                     )}
                     {r.skipReason && (
-                      <span className="text-xs text-muted-foreground" title={r.skipReason}>
-                        {r.skipReason.slice(0, 40)}
+                      <span
+                        className="text-xs text-muted-foreground"
+                        title={me ? r.skipReason : maskSiteLlmProvider(r.skipReason)}
+                      >
+                        {(me ? r.skipReason : maskSiteLlmProvider(r.skipReason)).slice(0, 40)}
                       </span>
                     )}
                     {r.status === "failed" && r.errorMessage && (
-                      <span className="max-w-[16rem] truncate text-xs text-destructive" title={r.errorMessage}>
-                        {r.errorMessage.slice(0, 60)}
+                      <span
+                        className="max-w-[16rem] truncate text-xs text-destructive"
+                        title={me ? r.errorMessage : maskSiteLlmProvider(r.errorMessage)}
+                      >
+                        {(me ? r.errorMessage : maskSiteLlmProvider(r.errorMessage)).slice(0, 60)}
                       </span>
                     )}
                   </div>
