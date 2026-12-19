@@ -76,7 +76,8 @@ export default async function ReviewsPage(props: {
   else if (from) conditions.push(gte(reviewRecords.createdAt, `${from}T00:00:00.000Z`))
   if (toUtc) conditions.push(lte(reviewRecords.createdAt, toUtc))
   else if (to) conditions.push(lte(reviewRecords.createdAt, `${to}T23:59:59.999Z`))
-  if (author) {
+  // 匿名隐藏提交人列/筛选框后仍可能带 author 查询参数，直接忽略以免探测作者信息
+  if (me && author) {
     const pat = `%${author}%`
     const authorCond = or(
       like(reviewRecords.mainAuthorName, pat),

@@ -28,6 +28,26 @@ function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
 }
 
+/** 匿名查看时对报告中的内部 provider id 做脱敏（与 /reviews/commit/[commitId] 的 provider 掩码一致） */
+function maskReportDetail(detail: ReportDetail): ReportDetail {
+  const mask = (s: string) => maskSiteLlmProvider(s)
+  const maskComment = (c: ReportDetail["comments"][number]) => ({
+    ...c,
+    content: mask(c.content),
+    existingCode: c.existingCode ? mask(c.existingCode) : null,
+    suggestionCode: c.suggestionCode ? mask(c.suggestionCode) : null,
+  })
+  return {
+    ...detail,
+    meta: {
+      ...detail.meta,
+      message: detail.meta.message ? mask(detail.meta.message) : null,
+    },
+    comments: detail.comments.map(maskComment),
+    groups: detail.groups.map((g) => ({ ...g, comments: g.comments.map(maskComment) })),
+  }
+}
+
 function StatItem({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -95,6 +115,7 @@ export async function ReviewDetailView({
   if (record.reportPath) {
     try {
       detail = parseReportDetail(JSON.parse(await readFile(record.reportPath, "utf8")))
+      if (detail && !signedIn) detail = maskReportDetail(detail)
     } catch {
       detail = null
     }
@@ -133,11 +154,11 @@ export async function ReviewDetailView({
   const commitParts = commitSnap ? commitDisplayParts(commitSnap) : null
   // 范围形态由 review-scope 统一判定（区间 / 单提交），展示层不再各自拼条件
   const scopeKind = reviewScopeKind(record)
-  // 匿名查看时隐藏内部 LLM 配置 id（与 /reviews/commit/[commitId] 的脱敏策略一致）
+  // 匿名查看时隐藏内部 LLM 配置 id（provider 掩码与 /reviews/commit/[commitId] 一致）
   const displayErrorMessage =
-    record.errorMessage && signedIn ? record.errorMessage : record.errorMessage ? maskSiteLlmProvider(record.errorMessage) : record.errorMessage
+    record.errorMessage && !signedIn ? maskSiteLlmProvider(record.errorMessage) : record.errorMessage
   const displaySkipReason =
-    record.skipReason && signedIn ? record.skipReason : record.skipReason ? maskSiteLlmProvider(record.skipReason) : record.skipReason
+    record.skipReason && !signedIn ? maskSiteLlmProvider(record.skipReason) : record.skipReason
 
   const statusLabel: Record<string, string> = {
     queued: "排队中",
