@@ -87,6 +87,17 @@ export async function POST(
     })
     .run()
 
+  // 项目关闭了代码审核：保留 push_event 记录，但不再创建审核任务。
+  // 重新读库而非复用前面的 project 对象，避免「刚关闭开关」与入队之间的竞态。
+  const fresh = db
+    .select({ codeReviewEnabled: projects.codeReviewEnabled })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get()
+  if (!fresh?.codeReviewEnabled) {
+    return NextResponse.json({ ok: true, ignored: "code_review_disabled" })
+  }
+
   // 首推的全 0 before 不代表实际基准，按分支分别去重
   const dup = db
     .select({ id: reviewRecords.id })

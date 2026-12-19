@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
-import { projects } from "@/db/schema"
-import { requireAdmin, AuthError } from "@/lib/auth"
+import { projects, reviewRecords } from "@/db/schema"
+import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
 import { findMissingConfigIds, setProjectNotifyConfigs } from "@/lib/notification-configs"
 import { resolveProjectCreds } from "@/lib/git-connections"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
@@ -29,6 +29,8 @@ const patchSchema = z.object({
   // 通知配置多选；空数组 = 不通知
   notifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
   status: z.enum(["active", "disabled"]).optional(),
+  // 代码审核总开关（默认开启）；关闭后 webhook / 手动审核 / 重试均不再发起审核
+  codeReviewEnabled: z.boolean().optional(),
 })
 
 export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[id]">) {
@@ -66,7 +68,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       { status: 400 },
     )
   }
-  const { name, defaultBranch, llmConfigId, notifyConfigIds, status } = parsed.data
+  const { name, defaultBranch, llmConfigId, notifyConfigIds, status, codeReviewEnabled } = parsed.data
   if (notifyConfigIds !== undefined) {
     const missing = findMissingConfigIds(notifyConfigIds, db)
     if (missing.length > 0) {
@@ -81,8 +83,27 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
-  if (Object.keys(updates).length > 0) {
-    db.update(projects).set(updates).where(eq(projects.id, projectId)).run()
+  if (codeReviewEnabled !== undefined) updates.codeReviewEnabled = codeReviewEnabled
+  if (Object.keys(updates).length > 0 || codeReviewEnabled === false) {
+    db.transaction((tx) => {
+      if (Object.keys(updates).length > 0) {
+        tx.update(projects).set(updates).where(eq(projects.id, projectId)).run()
+      }
+      if (codeReviewEnabled === false) {
+        // 仅跳过「自动审核（push 触发）」的排队记录；
+        // 手动审核与重试（manual_* / retry）不受此开关影响，继续执行
+        tx.update(reviewRecords)
+          .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
+          .where(
+            and(
+              eq(reviewRecords.projectId, projectId),
+              eq(reviewRecords.status, "queued"),
+              eq(reviewRecords.triggerType, "push"),
+            ),
+          )
+          .run()
+      }
+    })
   }
   if (notifyConfigIds !== undefined) {
     setProjectNotifyConfigs(projectId, notifyConfigIds, db)

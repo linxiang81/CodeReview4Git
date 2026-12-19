@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
@@ -159,11 +159,23 @@ async function processRecord(recordId: number) {
     markFailed(recordId, "项目已删除")
     return
   }
-  const dbNow = db
-  dbNow.update(reviewRecords)
+  // 开关只控制自动审核（push 触发）；手动审核与重试照常执行
+  if (record.triggerType === "push" && !project.codeReviewEnabled) {
+    // 开关关闭后不再自动审核：已排队的 push 记录直接跳过（不发送通知）
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return
+  }
+  // 条件更新领取任务：若记录在 takeNextQueued 之后已被关闭开关/归档标为 skipped，
+  // 这里 changes !== 1，直接放弃，避免执行一条已跳过的记录
+  const claimed = db
+    .update(reviewRecords)
     .set({ status: "running", startedAt: nowIso() })
-    .where(eq(reviewRecords.id, recordId))
+    .where(and(eq(reviewRecords.id, recordId), eq(reviewRecords.status, "queued")))
     .run()
+  if (claimed.changes !== 1) return
 
   try {
     await withRepoLock(project.id, async () => {
@@ -178,6 +190,13 @@ async function processRecord(recordId: number) {
 }
 
 async function notifyIfDone(recordId: number) {
+  // 因开关关闭而跳过的记录不发通知（其余 skipped 保持原有行为）
+  const skipped = getDb()
+    .select({ skipReason: reviewRecords.skipReason })
+    .from(reviewRecords)
+    .where(eq(reviewRecords.id, recordId))
+    .get()
+  if (skipped?.skipReason === "code_review_disabled") return
   try {
     const { sendReviewNotification } = await import("@/lib/notify")
     const results = await sendReviewNotification(recordId)
@@ -369,6 +388,24 @@ async function runReview(
     }
   } else {
     markFailed(recordId, "项目未配置审核用 LLM")
+    return
+  }
+
+  // 真正启动 OCR 前再查一次开关（仅 push 自动审核）：
+  // 审核准备期间（git fetch 等）可能已被关闭；手动审核/重试不受影响
+  const gate =
+    record.triggerType === "push"
+      ? db
+          .select({ codeReviewEnabled: projects.codeReviewEnabled })
+          .from(projects)
+          .where(eq(projects.id, project.id))
+          .get()
+      : null
+  if (record.triggerType === "push" && !gate?.codeReviewEnabled) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
     return
   }
 

@@ -18,6 +18,7 @@ import {
 import { ProjectDialog } from "@/components/project-dialog"
 import { ManualReviewButton } from "@/components/manual-review-button"
 import { ProjectRowMenu } from "@/components/project-row-menu"
+import { ToggleProjectReviewButton } from "@/components/toggle-project-review-button"
 import { RestoreProjectDialog } from "@/components/restore-project-dialog"
 import { Pagination } from "@/components/pagination"
 import { cn } from "@/lib/utils"
@@ -61,6 +62,7 @@ export default async function ProjectsPage(props: {
       gitConnectionId: projects.gitConnectionId,
       archivedConnectionName: projects.archivedConnectionName,
       status: projects.status,
+      codeReviewEnabled: projects.codeReviewEnabled,
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
       webhookPlatformId: projects.webhookPlatformId,
@@ -258,6 +260,10 @@ export default async function ProjectsPage(props: {
                         />
                       ) : (
                         <>
+                          <ToggleProjectReviewButton
+                            projectId={p.id}
+                            enabled={p.codeReviewEnabled}
+                          />
                           <ProjectDialog
                             mode="edit"
                             project={{
