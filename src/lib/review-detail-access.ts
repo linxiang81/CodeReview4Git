@@ -6,8 +6,9 @@ import { reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
 
-/** 匿名查看审核记录的时间窗口（天）：仅允许查阅最近 7 天的数据 */
-export const ANONYMOUS_REVIEW_WINDOW_DAYS = 7
+import { ANONYMOUS_REVIEW_WINDOW_DAYS } from "@/lib/anonymous-view"
+
+export { ANONYMOUS_REVIEW_WINDOW_DAYS }
 const ANONYMOUS_REVIEW_WINDOW_MS = ANONYMOUS_REVIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000
 
 /** 匿名可查看的最早创建时间（ISO），早于该时间的审核记录匿名不可见 */

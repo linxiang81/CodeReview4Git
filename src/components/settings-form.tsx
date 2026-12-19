@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { ANONYMOUS_REVIEW_WINDOW_DAYS } from "@/lib/anonymous-view"
 import {
   NotifyConfigMultiSelect,
   type NotifyConfigOption,
@@ -165,7 +166,7 @@ export function SettingsForm({
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              开启后，未登录用户可访问仪表盘与审核记录（含详情），仅可查看不可操作；其余页面仍需登录。
+              开启后，未登录用户仅允许查阅最近{ANONYMOUS_REVIEW_WINDOW_DAYS}天内的审核记录
             </p>
           </div>
         </CardContent>
