@@ -7,7 +7,7 @@ import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/l
 import { commitLine } from "@/lib/commit-info"
 import { formatReviewBase } from "@/lib/format"
 import { formatReviewScope } from "@/lib/review-scope"
-import { isReportUsableStatus } from "@/lib/review-status"
+import { isReportUsableStatus, REVIEW_STATUS_LABEL, type ReviewStatus } from "@/lib/review-status"
 import {
   listEnabledProjectNotifyConfigs,
   listEnabledSystemNotifyConfigs,
@@ -16,6 +16,13 @@ import {
 } from "@/lib/notification-configs"
 
 type NotifyResult = { ok: boolean; message: string }
+
+const NOTIFY_STATUS_EMOJI: Partial<Record<ReviewStatus, string>> = {
+  success: "✅",
+  partial: "⚠️",
+  failed: "❌",
+  skipped: "⏭️",
+}
 
 /** 站内相对路径报告链接（随访问来源自适应，适用于 localhost / 局域网 IP / 反向代理等任意域名） */
 export function reportUrlPath(record: typeof reviewRecords.$inferSelect): string {
@@ -31,15 +38,8 @@ export function buildReviewMessage(
   record: typeof reviewRecords.$inferSelect,
   project: typeof projects.$inferSelect,
 ): { title: string; markdown: string; text: string } {
-  const statusText =
-    (
-      {
-        success: "✅ 完成",
-        partial: "⚠️ 部分完成",
-        failed: "❌ 失败",
-        skipped: "⏭️ 跳过",
-      } as Record<string, string>
-    )[record.status] ?? record.status
+  const emoji = NOTIFY_STATUS_EMOJI[record.status]
+  const statusText = emoji ? `${emoji} ${REVIEW_STATUS_LABEL[record.status]}` : record.status
   const lines = [
     `**分支**: ${record.branch ?? "-"}`,
     // 范围文案由 review-scope 统一判定（区间 / 单提交），与页面展示同源
