@@ -135,7 +135,7 @@ docs/p0-findings.md   # 环境实测结论
 - **单实例前提**：多副本共享同一个 SQLite 文件并发启动是**不支持**的用法。drizzle 的 `migrate()` 把「跑 SQL + 记 __drizzle_migrations」包在一个事务里，并发时不会读到半提交状态（实测 6 进程并发无假阳性），但后到的实例会撞 SQLITE_BUSY（better-sqlite3 默认 busy_timeout=5000ms）。扩容到多副本共享数据卷前需重新评估
 - **改 `schema.ts` 必须跑 `npx drizzle-kit generate`**：否则迁移"成功"了但新列不存在，代码运行期才 500（漂移校验会拦下，但别依赖它兜底）。drizzle-kit 在"同批既有新增表又有删除表"时会弹交互式改名确认（无 TTY 直接失败），拆成两次 generate 即可
 - **MiniMax-M2.7 等思考模型**：LLM 输出可能以 `<think>...</think>` 开头
-- **OCR 退出码不能当成功依据**：OCR v1.14.6 起，partial（部分文件因超时/供应商错误失败）也以**非 0** 退出（v1.12.10 只在"全部失败"时非 0），但报告已完整落盘。worker 按 `manifest.terminal_state` 判可用性（`isUsableOcrReport`），partial 记 success 并把失败详情写进 `errorMessage`；**不要改回 `result.code === 0`**，否则部分超时会丢掉已生成的评论（报告页要求 `status === "success"` 才渲染）
+- **OCR 退出码不能当成功依据**：OCR v1.14.6 起，partial（部分文件因超时/供应商错误失败）也以**非 0** 退出（v1.12.10 只在"全部失败"时非 0），但报告已完整落盘。worker 按 `manifest.terminal_state` 判可用性（`isUsableOcrReport`），partial 记 `partial` 状态并把失败详情写进 `errorMessage`；**不要改回 `result.code === 0`**，否则部分超时会丢掉已生成的评论（报告页对 `status === "success"` / `"partial"` 均渲染）
 - **失败原因从报告 JSON 取，不从 stderr 猜**：`src/lib/ocr-diagnose.ts` 的 `diagnoseFromReport()` 读 `retry_report.requests[].attempts[]`（`error_class` + `status_code`）与 `manifest.coverage.failed[].classification`；报告 JSON 缺失（OCR 启动期失败）才退回 `diagnoseFromOutputText()`。
   - **别再用"取 stderr 第一行"**：OCR 把成功提示 `[ocr] Results written to ...` 打在 stderr **第一行**，真因（`Error: ...`）在最后一行或根本不在 stderr 里。旧实现取第一行 → 用户看到「审核失败（退出码 1）: [ocr] Results written to .../105.json」（线上 #105/#66 的真实故障）。`diagnoseFromOutputText` 取 `Error:` 行 / 最后一行。
   - **别对整段文本做裸数字匹配**：旧 `classifyFailure` 把报告 JSON 的 sha256 十六进制也纳入匹配 → 哈希里偶然出现 `429` 就误报「限流」。现在只在选中的那一行上匹配，且 401/429 要求带 `http` 上下文。

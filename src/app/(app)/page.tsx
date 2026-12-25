@@ -8,6 +8,7 @@ import { isAnonymousViewAllowed } from "@/lib/settings"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { LocalTime } from "@/components/local-time"
+import { REVIEW_STATUS_LABEL } from "@/lib/review-status"
 import {
   Table,
   TableBody,
@@ -61,15 +62,6 @@ export default async function DashboardPage() {
     .orderBy(desc(reviewRecords.id))
     .limit(8)
     .all()
-
-  const statusLabel: Record<string, string> = {
-    queued: "排队中",
-    running: "审核中",
-    success: "完成",
-    partial: "部分完成",
-    failed: "失败",
-    skipped: "跳过",
-  }
 
   const cards = [
     { title: "项目数", value: projectCount },
@@ -132,7 +124,7 @@ export default async function DashboardPage() {
                   <TableCell>{r.branch ?? "-"}</TableCell>
                   <TableCell>
                     <Badge variant={r.status === "failed" ? "destructive" : r.status === "success" ? "default" : "secondary"}>
-                      {statusLabel[r.status] ?? r.status}
+                      {REVIEW_STATUS_LABEL[r.status] ?? r.status}
                     </Badge>
                   </TableCell>
                   <TableCell>{r.commentsCount ?? "-"}</TableCell>

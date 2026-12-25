@@ -4,6 +4,7 @@ import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { requireUser, AuthError } from "@/lib/auth"
 import { parsePagingParams } from "@/lib/paging"
+import { REVIEW_STATUSES } from "@/lib/review-status"
 
 export async function GET(request: Request) {
   try {
@@ -48,8 +49,7 @@ export async function GET(request: Request) {
   }
   if (projectId) conditions.push(eq(reviewRecords.projectId, Number(projectId)))
   if (status) {
-    const allowed = ["queued", "running", "success", "partial", "failed", "skipped"] as const
-    const s = allowed.find((a) => a === status)
+    const s = REVIEW_STATUSES.find((a) => a === status)
     if (s) conditions.push(eq(reviewRecords.status, s))
   }
   const where = conditions.length > 0 ? and(...conditions) : undefined

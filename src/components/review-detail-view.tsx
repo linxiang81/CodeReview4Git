@@ -23,6 +23,7 @@ import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
 import { readFile } from "node:fs/promises"
 import { maskSiteLlmProvider, maskSiteLlmProviderDeep } from "@/lib/provider-mask"
+import { isReportUsableStatus, REVIEW_STATUS_LABEL } from "@/lib/review-status"
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
@@ -102,7 +103,7 @@ export async function ReviewDetailView({
     }
   }
 
-  const hasReport = (record.status === "success" || record.status === "partial") && detail !== null
+  const hasReport = isReportUsableStatus(record.status) && detail !== null
   let groups: RenderedGroup[] = []
   if (hasReport && detail) {
     const highlight = !commitPage && detail.comments.some((c) => c.existingCode || c.suggestionCode)
@@ -141,21 +142,12 @@ export async function ReviewDetailView({
   const displaySkipReason =
     record.skipReason && !signedIn ? maskSiteLlmProvider(record.skipReason) : record.skipReason
 
-  const statusLabel: Record<string, string> = {
-    queued: "排队中",
-    running: "审核中",
-    success: "完成",
-    partial: "部分完成",
-    failed: "失败",
-    skipped: "跳过",
-  }
-
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">
         审核记录 #{record.id}
         <Badge variant="outline" className="ml-3 align-middle">
-          {statusLabel[record.status] ?? record.status}
+          {REVIEW_STATUS_LABEL[record.status] ?? record.status}
         </Badge>
         {commitHref && (
           // commitHref 指向返回 JSON 的 Route Handler，须用原生 a 标签新开（参考 RefCell），
@@ -240,7 +232,7 @@ export async function ReviewDetailView({
           {record.status === "failed" && displayErrorMessage && (
             <p className="text-sm text-destructive">失败原因: {displayErrorMessage}</p>
           )}
-          {(record.status === "success" || record.status === "partial") && displayErrorMessage && (
+          {isReportUsableStatus(record.status) && displayErrorMessage && (
             // partial：报告可用，但有文件未覆盖成功
             <p className="text-sm text-muted-foreground">提示: {displayErrorMessage}</p>
           )}

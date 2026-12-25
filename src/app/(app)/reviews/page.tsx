@@ -27,17 +27,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
+import { REVIEW_STATUS_LABEL, REVIEW_STATUSES } from "@/lib/review-status"
 
 export const dynamic = "force-dynamic"
-
-const STATUS_LABEL: Record<string, string> = {
-  queued: "排队中",
-  running: "审核中",
-  success: "完成",
-  partial: "部分完成",
-  failed: "失败",
-  skipped: "跳过",
-}
 
 function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
   if (status === "success") return "default"
@@ -89,8 +81,7 @@ export default async function ReviewsPage(props: {
   }
   if (projectId) conditions.push(eq(reviewRecords.projectId, Number(projectId)))
   if (status) {
-    const allowed = ["queued", "running", "success", "partial", "failed", "skipped"] as const
-    const s = allowed.find((a) => a === status)
+    const s = REVIEW_STATUSES.find((a) => a === status)
     if (s) conditions.push(eq(reviewRecords.status, s))
   }
 
@@ -203,7 +194,7 @@ export default async function ReviewsPage(props: {
             className="h-9 rounded-md border border-input bg-transparent px-3 text-sm"
           >
             <option value="">全部</option>
-            {Object.entries(STATUS_LABEL).map(([k, v]) => (
+            {Object.entries(REVIEW_STATUS_LABEL).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
@@ -257,7 +248,7 @@ export default async function ReviewsPage(props: {
                 {me && <TableCell>{r.mainAuthorName ?? "-"}</TableCell>}
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
-                    <Badge variant={statusVariant(r.status)}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
+                    <Badge variant={statusVariant(r.status)}>{REVIEW_STATUS_LABEL[r.status] ?? r.status}</Badge>
                     {r.status === "queued" && (
                       <span className="text-xs text-muted-foreground">
                         第 {queuePosition.get(r.id) ?? "-"} 位

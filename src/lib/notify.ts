@@ -7,6 +7,7 @@ import { formatCategoryCounts, formatSeverityCounts, parseCountsJson } from "@/l
 import { commitLine } from "@/lib/commit-info"
 import { formatReviewBase } from "@/lib/format"
 import { formatReviewScope } from "@/lib/review-scope"
+import { isReportUsableStatus } from "@/lib/review-status"
 import {
   listEnabledProjectNotifyConfigs,
   listEnabledSystemNotifyConfigs,
@@ -31,15 +32,14 @@ export function buildReviewMessage(
   project: typeof projects.$inferSelect,
 ): { title: string; markdown: string; text: string } {
   const statusText =
-    record.status === "success"
-      ? "✅ 完成"
-      : record.status === "partial"
-        ? "⚠️ 部分完成"
-        : record.status === "failed"
-          ? "❌ 失败"
-          : record.status === "skipped"
-            ? "⏭️ 跳过"
-            : record.status
+    (
+      {
+        success: "✅ 完成",
+        partial: "⚠️ 部分完成",
+        failed: "❌ 失败",
+        skipped: "⏭️ 跳过",
+      } as Record<string, string>
+    )[record.status] ?? record.status
   const lines = [
     `**分支**: ${record.branch ?? "-"}`,
     // 范围文案由 review-scope 统一判定（区间 / 单提交），与页面展示同源
@@ -47,7 +47,7 @@ export function buildReviewMessage(
     `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]
-  if (record.status === "success" || record.status === "partial") {
+  if (isReportUsableStatus(record.status)) {
     lines.push(`**评论数**: ${record.commentsCount ?? 0}`)
     const severityLine = formatSeverityCounts(parseCountsJson(record.severityCounts), {
       markdown: true,

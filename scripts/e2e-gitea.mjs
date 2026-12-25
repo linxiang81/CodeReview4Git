@@ -34,6 +34,8 @@ const LLM_MODEL = cfg("llmModel", "E2E_LLM_MODEL", "minimax-cn/MiniMax-M2.7")
 const REPO_NAME = process.env.E2E_REPO || "e2e-demo"
 const KEEP = process.argv.includes("--keep")
 const TIMEOUT_PUSH = 6 * 60 * 1000
+const TERMINAL_STATUSES = ["success", "partial", "failed", "skipped"]
+const REPORT_USABLE_STATUSES = ["success", "partial"]
 
 const results = []
 function check(name, ok, detail = "") {
@@ -205,7 +207,7 @@ async function waitSettled(records, timeoutMs) {
   for (;;) {
     const all = await fetchRecords(projectId)
     const mine = all.filter((r) => ids.includes(r.id))
-    const settled = mine.filter((r) => ["success", "failed", "skipped"].includes(r.status))
+    const settled = mine.filter((r) => TERMINAL_STATUSES.includes(r.status))
     if (settled.length === ids.length) return mine
     if (Date.now() - start > timeoutMs) return mine
     await new Promise((r) => setTimeout(r, 3000))
@@ -223,7 +225,7 @@ push("HEAD:main")
 const pushed1 = await waitNewRecord(before1, 60000, giteaHookId)
 check("push webhook 触发创建审核记录", pushed1.length > 0, `${pushed1.length} 条`)
 const settled1 = await waitSettled(pushed1, TIMEOUT_PUSH)
-const realReview = settled1.find((r) => r.status === "success")
+const realReview = settled1.find((r) => REPORT_USABLE_STATUSES.includes(r.status))
 check("区间审核成功", !!realReview, realReview ? `#${realReview.id} comments=${realReview.commentsCount}` : JSON.stringify(settled1.map((r) => `${r.id}:${r.status}`)))
 check("审出评论数 > 0", !!realReview && (realReview.commentsCount ?? 0) > 0, `comments=${realReview?.commentsCount}`)
 
@@ -239,7 +241,7 @@ push("HEAD:main")
 const before2 = (await fetchRecords(projectId)).map((r) => r.id)
 const pushed2 = await waitNewRecord(before2, 60000, giteaHookId)
 const settled2 = await waitSettled(pushed2, TIMEOUT_PUSH)
-const mergeReview = settled2.find((r) => r.status === "success")
+const mergeReview = settled2.find((r) => REPORT_USABLE_STATUSES.includes(r.status))
 check("合并提交推送触发审核", mergeReview != null, settled2.map((r) => `${r.id}:${r.status}`).join(","))
 
 // 场景 3：仅子模块 commit 推送（gitlink-only：移除 .gitmodules 使提交只含 gitlink）
@@ -271,7 +273,7 @@ const beforeFirstPush = (await fetchRecords(projectId)).map((r) => r.id)
 push("HEAD:feature-y")
 const firstPushRecords = await waitNewRecord(beforeFirstPush, 60000, giteaHookId)
 const settledFirstPush = await waitSettled(firstPushRecords, TIMEOUT_PUSH)
-check("新分支首推审核完成", settledFirstPush.some((r) => r.branch === "feature-y" && r.status === "success"),
+check("新分支首推审核完成", settledFirstPush.some((r) => r.branch === "feature-y" && REPORT_USABLE_STATUSES.includes(r.status)),
   settledFirstPush.map((r) => `${r.id}:${r.status}`).join(","))
 const branchRes = await fetch(`${SITE_URL}/api/projects/${projectId}/reviews`, {
   method: "POST",
@@ -288,12 +290,12 @@ let manualRecord = null
     const res = await fetch(`${SITE_URL}/api/reviews/${manualId}`, { headers: { Cookie: cookie } })
     const data = await res.json()
     manualRecord = data.record
-    if (!manualRecord || ["success", "failed", "skipped"].includes(manualRecord.status)) break
+    if (!manualRecord || TERMINAL_STATUSES.includes(manualRecord.status)) break
     if (Date.now() - start > TIMEOUT_PUSH) break
     await new Promise((r) => setTimeout(r, 3000))
   }
 }
-check("手动分支比较审核完成", manualRecord?.status === "success", manualRecord?.status ?? "")
+check("手动分支比较审核完成", REPORT_USABLE_STATUSES.includes(manualRecord?.status), manualRecord?.status ?? "")
 
 // 场景 5：站内报告详情页可访问
 if (realReview) {
