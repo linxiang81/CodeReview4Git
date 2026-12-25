@@ -84,7 +84,15 @@ export function checkMigrationsDir(dir) {
         error: `迁移 journal 的第 ${i + 1} 条 entry 缺少合法的 tag（${JSON.stringify(e)}）`,
       }
     }
-    if (e.tag !== path.basename(e.tag) || e.tag === "." || e.tag === "..") {
+    // 显式匹配两种分隔符：POSIX 下 path.basename 不把 `\` 当分隔符，
+    // 只靠它会让 `..\outside` 漏网（Windows 上能拦、Linux 上拦不住），
+    // 而 journal 是跨平台产物，两种写法都必须拒绝。
+    if (
+      e.tag !== path.basename(e.tag) ||
+      /[\\/]/.test(e.tag) ||
+      e.tag === "." ||
+      e.tag === ".."
+    ) {
       return {
         ok: false,
         error:
