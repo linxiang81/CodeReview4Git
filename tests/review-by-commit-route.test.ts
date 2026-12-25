@@ -137,6 +137,32 @@ it("returns 404 not_found with Retry-After for an unknown SHA", async () => {
   }
 })
 
+it("returns partial record as a terminal usable result without Retry-After", async () => {
+  const { sqlite, db, project, createdAt, sha } = makeDb()
+  try {
+    const reportPath = path.join(reviewsDir, "report-partial.json")
+    fs.writeFileSync(reportPath, JSON.stringify({ status: "partial", comments: [{ content: "finding" }] }))
+    insertReview(db, project.id, createdAt, sha, {
+      status: "partial",
+      errorMessage: "部分文件审核失败：2/17（provider）",
+      reportPath,
+    })
+    const res = await callGet(sha)
+    expect(res.status).toBe(200)
+    expect(res.headers.get("retry-after")).toBeNull()
+    const body = (await res.json()) as {
+      record: Record<string, unknown>
+      output: Record<string, unknown> | null
+      message: string | null
+    }
+    expect(body.record).toMatchObject({ status: "partial" })
+    expect(body.message).toBeNull()
+    expect(body.output?.status).toBe("partial")
+  } finally {
+    sqlite.close()
+  }
+})
+
 it("returns pending with Retry-After for a queued record", async () => {
   const { sqlite, db, project, createdAt, sha } = makeDb()
   try {

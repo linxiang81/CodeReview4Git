@@ -21,10 +21,13 @@ it("normalizes only full nonzero commit SHAs", () => {
   }
 })
 
-it("treats queued/running and non-partial success as effective, partial success as not effective", () => {
+it("treats queued/running and complete success as effective, partial as not effective", () => {
   expect(isEffectivelyReviewed({ status: "queued", errorMessage: null })).toBe(true)
   expect(isEffectivelyReviewed({ status: "running", errorMessage: null })).toBe(true)
   expect(isEffectivelyReviewed({ status: "success", errorMessage: null })).toBe(true)
+  expect(isEffectivelyReviewed({ status: "partial", errorMessage: "部分文件审核失败：1/2" })).toBe(false)
+  expect(isEffectivelyReviewed({ status: "partial", errorMessage: null })).toBe(false)
+  // 历史数据兼容：旧版 partial 记成 success + errorMessage
   expect(isEffectivelyReviewed({ status: "success", errorMessage: "部分文件审核失败：1/2" })).toBe(false)
   expect(isEffectivelyReviewed({ status: "failed", errorMessage: null })).toBe(false)
   expect(isEffectivelyReviewed({ status: "skipped", errorMessage: null })).toBe(false)

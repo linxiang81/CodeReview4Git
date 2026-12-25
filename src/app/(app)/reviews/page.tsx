@@ -34,6 +34,7 @@ const STATUS_LABEL: Record<string, string> = {
   queued: "排队中",
   running: "审核中",
   success: "完成",
+  partial: "部分完成",
   failed: "失败",
   skipped: "跳过",
 }
@@ -88,7 +89,7 @@ export default async function ReviewsPage(props: {
   }
   if (projectId) conditions.push(eq(reviewRecords.projectId, Number(projectId)))
   if (status) {
-    const allowed = ["queued", "running", "success", "failed", "skipped"] as const
+    const allowed = ["queued", "running", "success", "partial", "failed", "skipped"] as const
     const s = allowed.find((a) => a === status)
     if (s) conditions.push(eq(reviewRecords.status, s))
   }
@@ -270,9 +271,12 @@ export default async function ReviewsPage(props: {
                         {(me ? r.skipReason : maskSiteLlmProvider(r.skipReason)).slice(0, 40)}
                       </span>
                     )}
-                    {r.status === "failed" && r.errorMessage && (
+                    {(r.status === "failed" || r.status === "partial") && r.errorMessage && (
                       <span
-                        className="max-w-[16rem] truncate text-xs text-destructive"
+                        className={cn(
+                          "max-w-[16rem] truncate text-xs",
+                          r.status === "failed" ? "text-destructive" : "text-muted-foreground",
+                        )}
                         title={me ? r.errorMessage : maskSiteLlmProvider(r.errorMessage)}
                       >
                         {(me ? r.errorMessage : maskSiteLlmProvider(r.errorMessage)).slice(0, 60)}

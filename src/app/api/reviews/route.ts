@@ -48,7 +48,7 @@ export async function GET(request: Request) {
   }
   if (projectId) conditions.push(eq(reviewRecords.projectId, Number(projectId)))
   if (status) {
-    const allowed = ["queued", "running", "success", "failed", "skipped"] as const
+    const allowed = ["queued", "running", "success", "partial", "failed", "skipped"] as const
     const s = allowed.find((a) => a === status)
     if (s) conditions.push(eq(reviewRecords.status, s))
   }

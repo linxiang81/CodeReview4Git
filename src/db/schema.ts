@@ -123,7 +123,7 @@ export const reviewRecords = sqliteTable("review_records", {
   latestCommitterName: text("latest_committer_name"),
   latestCommitMessage: text("latest_commit_message"),
   status: text("status", {
-    enum: ["queued", "running", "success", "failed", "skipped"],
+    enum: ["queued", "running", "success", "partial", "failed", "skipped"],
   }).notNull().default("queued"),
   skipReason: text("skip_reason"),
   errorMessage: text("error_message"),

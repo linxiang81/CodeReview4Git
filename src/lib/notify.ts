@@ -33,11 +33,13 @@ export function buildReviewMessage(
   const statusText =
     record.status === "success"
       ? "✅ 完成"
-      : record.status === "failed"
-        ? "❌ 失败"
-        : record.status === "skipped"
-          ? "⏭️ 跳过"
-          : record.status
+      : record.status === "partial"
+        ? "⚠️ 部分完成"
+        : record.status === "failed"
+          ? "❌ 失败"
+          : record.status === "skipped"
+            ? "⏭️ 跳过"
+            : record.status
   const lines = [
     `**分支**: ${record.branch ?? "-"}`,
     // 范围文案由 review-scope 统一判定（区间 / 单提交），与页面展示同源
@@ -45,7 +47,7 @@ export function buildReviewMessage(
     `**提交**: ${commitLine(record.latestCommitterName, record.latestCommitMessage)}`,
     `**状态**: ${statusText}`,
   ]
-  if (record.status === "success") {
+  if (record.status === "success" || record.status === "partial") {
     lines.push(`**评论数**: ${record.commentsCount ?? 0}`)
     const severityLine = formatSeverityCounts(parseCountsJson(record.severityCounts), {
       markdown: true,

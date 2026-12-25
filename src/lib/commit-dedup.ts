@@ -16,14 +16,16 @@ export function normalizeFullCommitSha(value: string | null | undefined): string
 }
 
 /**
- * 该记录是否代表「目标提交已有有效审核结果（进行中或成功）」。
- * partial（status=success 但 errorMessage 提示部分文件未覆盖）不算成功，需要重审。
+ * 该记录是否代表「目标提交已有有效审核结果（进行中或完整成功）」。
+ * partial（部分文件未覆盖成功）不算有效结果，需要重审；历史数据中
+ * status=success 且 errorMessage 非空同样按 partial 处理。
  */
 export function isEffectivelyReviewed(record: {
   status: string
   errorMessage: string | null
 }): boolean {
   if (record.status === "queued" || record.status === "running") return true
+  if (record.status === "partial") return false
   return record.status === "success" && !record.errorMessage
 }
 
@@ -34,7 +36,7 @@ export function isEffectivelyReviewed(record: {
  *  - manual_commit / manual_branch / retry（手动来源）：commit_sha 存完整 SHA
  *  - push / push 重试：to_ref 存完整 SHA
  * 标记类 skipped（duplicate / already_reviewed）不参与判定，故按 id 倒序取到的
- * 是最近一次实际执行结果（queued/running/success/failed/其他 skipped）。
+ * 是最近一次实际执行结果（queued/running/success/partial/failed/其他 skipped）。
  */
 export function findLatestEffectiveReviewForCommit(projectId: number, sha: string) {
   const normalized = normalizeFullCommitSha(sha)

@@ -9,6 +9,12 @@ import { encryptSecret } from "@/lib/crypto"
 // 测试用固定主密钥，保证加解密可复现
 process.env.CRED_MASTER_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
+// getBaseUrl 内部走全局 getDb()；单测用内存库，固定 baseUrl 避免依赖本地 data/app.db
+vi.mock("@/lib/settings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/settings")>(),
+  getBaseUrl: () => "http://localhost:37031",
+}))
+
 const sqlite = new Database(":memory:")
 sqlite.pragma("foreign_keys = ON")
 const db = drizzle(sqlite, { schema })
@@ -178,6 +184,32 @@ describe("sendReviewNotification", () => {
     const feishuCall = calls.find((c) => c.url.includes("feishu"))!
     expect(bodyStr(dingCall, "msgtype")).toBe("markdown")
     expect(bodyStr(feishuCall, "msg_type")).toBe("text")
+  })
+
+  it("includes comments stats and partial hint for partial records", async () => {
+    const projectId = addProject("p-partial")
+    const cfg = addConfig({ name: "钉钉", url: "https://oapi.dingtalk.com/robot/send?access_token=abc" })
+    db.insert(schema.projectNotifyConfigs).values({ projectId, configId: cfg }).run()
+    const now = new Date().toISOString()
+    const r = db.insert(schema.reviewRecords).values({
+      projectId,
+      triggerType: "push",
+      toRef: "b",
+      branch: "main",
+      status: "partial",
+      errorMessage: "部分文件审核失败：2/17（provider）",
+      commentsCount: 5,
+      severityCounts: JSON.stringify({ high: 1 }),
+      categoryCounts: JSON.stringify({ bug: 1 }),
+      createdAt: now,
+    }).run()
+    const { sendReviewNotification } = await import("./notify")
+    const results = await sendReviewNotification(Number(r.lastInsertRowid), db)
+    expect(results).toHaveLength(1)
+    const md = bodyNestedStr(calls[0], "markdown", "text")
+    expect(md).toContain("⚠️ 部分完成")
+    expect(md).toContain("**评论数**: 5")
+    expect(md).toContain("**提示**: 部分文件审核失败：2/17（provider）")
   })
 
   it("skips disabled configs", async () => {

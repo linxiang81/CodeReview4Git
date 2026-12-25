@@ -77,13 +77,31 @@ it("deduplicates push by target commit across all record types and only counts t
       existingId: secondBody.recordId,
     })
 
-    // 最新一条是 partial success（success 但 errorMessage 非空）→ 不算成功，照常入队
+    // 最新一条是 partial（部分完成）→ 不算有效审核，照常入队
     db.update(schema.reviewRecords)
-      .set({ status: "success", errorMessage: "部分文件审核失败：1/2" })
+      .set({ status: "partial", errorMessage: "部分文件审核失败：1/2" })
       .where(eq(schema.reviewRecords.id, secondBody.recordId))
       .run()
     const third = await push()
-    expect(await third.json()).toHaveProperty("recordId")
+    const thirdBody = await third.json()
+    expect(thirdBody).toHaveProperty("recordId")
+
+    // 完整 success（无 errorMessage）后再次 push → 跳过
+    db.update(schema.reviewRecords)
+      .set({ status: "success", errorMessage: null })
+      .where(eq(schema.reviewRecords.id, thirdBody.recordId))
+      .run()
+    expect(await (await push()).json()).toMatchObject({
+      skipped: "already_reviewed",
+      existingId: thirdBody.recordId,
+    })
+
+    // 历史兼容：success + errorMessage 仍不算有效审核
+    db.update(schema.reviewRecords)
+      .set({ status: "success", errorMessage: "部分文件审核失败：1/2" })
+      .where(eq(schema.reviewRecords.id, thirdBody.recordId))
+      .run()
+    expect(await (await push()).json()).toHaveProperty("recordId")
   } finally {
     sqlite.close()
   }

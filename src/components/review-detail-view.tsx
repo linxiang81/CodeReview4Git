@@ -102,7 +102,7 @@ export async function ReviewDetailView({
     }
   }
 
-  const hasReport = record.status === "success" && detail !== null
+  const hasReport = (record.status === "success" || record.status === "partial") && detail !== null
   let groups: RenderedGroup[] = []
   if (hasReport && detail) {
     const highlight = !commitPage && detail.comments.some((c) => c.existingCode || c.suggestionCode)
@@ -145,6 +145,7 @@ export async function ReviewDetailView({
     queued: "排队中",
     running: "审核中",
     success: "完成",
+    partial: "部分完成",
     failed: "失败",
     skipped: "跳过",
   }
@@ -239,8 +240,8 @@ export async function ReviewDetailView({
           {record.status === "failed" && displayErrorMessage && (
             <p className="text-sm text-destructive">失败原因: {displayErrorMessage}</p>
           )}
-          {record.status === "success" && displayErrorMessage && (
-            // partial：报告可用，但有文件未覆盖成功（OCR v1.14.6 起 partial 也非 0 退出）
+          {(record.status === "success" || record.status === "partial") && displayErrorMessage && (
+            // partial：报告可用，但有文件未覆盖成功
             <p className="text-sm text-muted-foreground">提示: {displayErrorMessage}</p>
           )}
           {record.status === "skipped" && displaySkipReason && (
@@ -257,7 +258,7 @@ export async function ReviewDetailView({
           )}
           {signedIn &&
             !project?.deletedAt &&
-            (record.status === "failed" || record.status === "skipped") && (
+            (record.status === "failed" || record.status === "skipped" || record.status === "partial") && (
               <RetryButton recordId={record.id} refreshOnSuccess={commitPage} />
             )}
           {project?.deletedAt && (

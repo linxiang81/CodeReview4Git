@@ -48,7 +48,7 @@ env: OCR_LLM_URL / OCR_LLM_TOKEN / OCR_LLM_MODEL
   - v1.12.10：只有"全部选中项失败"才非 0 退出；partial（部分文件超时/供应商失败）退 0。
   - v1.14.6：**任何 operational 失败（timeout / provider / configuration / panic / unknown）都非 0 退出**，partial 也一样；只有纯 budget 类失败仍退 0。
   - 实测（v1.14.6，provider 失败）：进程 exit 1，但 JSON 已完整落盘（`status: "failed"`、`manifest.terminal_state: "failed"`）。
-  - ⇒ **不能拿退出码判成功**。站点改为按 `manifest.terminal_state` 判定（`src/lib/worker.ts` 的 `isUsableOcrReport`）：非 `failed` 即报告可用，partial 记 success 并把失败详情写进 `errorMessage`。
+  - ⇒ **不能拿退出码判成功**。站点改为按 `manifest.terminal_state` 判定（`src/lib/worker.ts` 的 `isUsableOcrReport`）：非 `failed` 即报告可用，partial 记 `partial` 状态并把失败详情写进 `errorMessage`。
 - app 层还有一道硬杀：`worker.ts` 的 `setTimeout((timeoutMin + 5) 分钟)` → Windows `taskkill /T /F`。硬杀时 OCR 的原子写（同目录 `.ocr-out-*` 临时文件 + Close 时 rename）不提交，`data/reviews/<id>.json` 不存在，**且会残留临时文件**。
 
 ## 5. repoDir 映射规则（实测确认，⚠️ 曾纠偏一次）

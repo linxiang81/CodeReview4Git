@@ -34,8 +34,8 @@ export async function POST(request: Request, ctx: RouteContext<"/api/reviews/[id
   const db = getDb()
   const record = db.select().from(reviewRecords).where(eq(reviewRecords.id, recordId)).get()
   if (!record) return NextResponse.json({ error: "记录不存在" }, { status: 404 })
-  if (record.status !== "failed" && record.status !== "skipped") {
-    return NextResponse.json({ error: "仅失败/跳过的记录可重试" }, { status: 400 })
+  if (record.status !== "failed" && record.status !== "skipped" && record.status !== "partial") {
+    return NextResponse.json({ error: "仅失败/跳过/部分完成的记录可重试" }, { status: 400 })
   }
   // 项目已归档：重试必然失败（凭据与本地仓库都已清理），直接拦下
   const project = db.select().from(projects).where(eq(projects.id, record.projectId)).get()

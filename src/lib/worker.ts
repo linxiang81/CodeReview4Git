@@ -651,6 +651,7 @@ async function finalizeOcrRun(ctx: OcrRunContext): Promise<void> {
     const stats = aggregateComments(outputJson.comments)
     const ocrStatus = typeof outputJson.status === "string" ? outputJson.status : null
     const partialNote = summarizePartialFailure(outputJson)
+    const partial = isPartialOcrReport(outputJson)
     if (ocrStatus === "skipped") {
       const msg = typeof outputJson.message === "string" ? outputJson.message : "OCR 跳过"
       db.update(reviewRecords)
@@ -671,15 +672,15 @@ async function finalizeOcrRun(ctx: OcrRunContext): Promise<void> {
     }
     db.update(reviewRecords)
       .set({
-        status: "success",
+        status: partial ? "partial" : "success",
         commentsCount,
         severityCounts: JSON.stringify(stats.severity),
         categoryCounts: JSON.stringify(stats.category),
         ocrSessionUuid: sessionUuid,
         reportPath: outputPath,
-        // partial 时退出码非 0，但报告可用：把失败详情留在 errorMessage 里，
-        // 页面与通知据此提示"部分文件未覆盖"，而非当作整场失败。
-        errorMessage: partialNote,
+        // partial 时报告可用但有文件未覆盖成功：状态记 partial，失败详情留在
+        // errorMessage 里供页面与通知提示；无覆盖统计时给出兜底提示。
+        errorMessage: partial ? (partialNote ?? "部分文件审核未完成") : null,
         finishedAt: nowIso(),
       })
       .where(eq(reviewRecords.id, recordId))
@@ -783,6 +784,18 @@ export function summarizePartialFailure(output: Record<string, unknown> | null):
   if (failed === 0) return null
   const detail = classifications.length > 0 ? `（${classifications.join(", ")}）` : ""
   return `部分文件审核失败：${failed}/${selected}${detail}`
+}
+
+/**
+ * 是否为「部分完成」报告：顶层 status 或 manifest.terminal_state 为 partial，
+ * 或覆盖统计存在失败文件。优先用结构化字段，避免覆盖统计缺失时误记完整成功。
+ */
+export function isPartialOcrReport(output: Record<string, unknown> | null): boolean {
+  if (!output) return false
+  if (output.status === "partial") return true
+  const manifest = output.manifest as Record<string, unknown> | undefined
+  if (manifest?.terminal_state === "partial") return true
+  return summarizePartialFailure(output) !== null
 }
 
 function captureSessionUuid(

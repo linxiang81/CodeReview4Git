@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isUsableOcrReport, summarizePartialFailure } from "./worker"
+import { isPartialOcrReport, isUsableOcrReport, summarizePartialFailure } from "./worker"
 
 /**
  * OCR v1.14.6 改了退出码契约：partial（有文件失败）也以非 0 退出，但报告完整落盘。
@@ -26,6 +26,24 @@ describe("isUsableOcrReport", () => {
     expect(isUsableOcrReport({}, 1)).toBe(false)
     expect(isUsableOcrReport({ manifest: {} }, 1)).toBe(false)
     expect(isUsableOcrReport({ manifest: { terminal_state: 123 } }, 1)).toBe(false)
+  })
+})
+
+describe("isPartialOcrReport", () => {
+  it("detects partial from top-level status or manifest terminal_state", () => {
+    expect(isPartialOcrReport({ status: "partial" })).toBe(true)
+    expect(isPartialOcrReport({ manifest: { terminal_state: "partial" } })).toBe(true)
+    expect(isPartialOcrReport({ status: "complete", manifest: { terminal_state: "complete" } })).toBe(false)
+    expect(isPartialOcrReport(null)).toBe(false)
+  })
+
+  it("detects partial from coverage failures even without terminal_state", () => {
+    expect(isPartialOcrReport({
+      manifest: { coverage: { selected: [{ path: "a.ts" }], failed: [{ path: "a.ts" }] } },
+    })).toBe(true)
+    expect(isPartialOcrReport({
+      manifest: { coverage: { selected: [{ path: "a.ts" }], failed: [] } },
+    })).toBe(false)
   })
 })
 

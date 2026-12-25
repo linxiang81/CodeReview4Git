@@ -66,6 +66,7 @@ export default async function DashboardPage() {
     queued: "排队中",
     running: "审核中",
     success: "完成",
+    partial: "部分完成",
     failed: "失败",
     skipped: "跳过",
   }
