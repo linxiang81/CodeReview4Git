@@ -216,22 +216,28 @@ export default async function ProjectsPage(props: {
                 <TableCell className="font-medium">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span>{p.name}</span>
-                    {!p.deletedAt && p.scheduleEnabled && (
-                      <Badge
-                        variant={p.codeReviewEnabled ? "default" : "outline"}
-                        className="gap-1"
-                        title={`定时审核：${p.scheduleCron ?? "-"}（${p.scheduleBranch ?? "-"}）${
-                          p.codeReviewEnabled ? "" : "；自动审核已关闭，定时任务暂停"
-                        }`}
-                      >
-                        <Clock className="size-3" />
-                        {p.codeReviewEnabled ? "定时审核" : "定时审核（已暂停）"}
-                      </Badge>
-                    )}
+                    {!p.deletedAt && p.scheduleEnabled && (() => {
+                      const ready = p.codeReviewEnabled && !!p.localPath
+                      const pausedText = !p.localPath
+                        ? "项目尚未克隆"
+                        : !p.codeReviewEnabled
+                          ? "自动审核已关闭，定时任务暂停"
+                          : ""
+                      return (
+                        <Badge
+                          variant={ready ? "default" : "outline"}
+                          className="gap-1"
+                          title={`定时审核：${p.scheduleCron ?? "-"}（${p.scheduleBranch ?? "-"}）${pausedText ? `；${pausedText}` : ""}`}
+                        >
+                          <Clock className="size-3" />
+                          {ready ? "定时审核" : !p.localPath ? "定时审核（未就绪）" : "定时审核（已暂停）"}
+                        </Badge>
+                      )
+                    })()}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {p.slug}
-                    {!p.deletedAt && p.scheduleEnabled && p.scheduleCron && (
+                    {!p.deletedAt && p.scheduleEnabled && p.scheduleCron && p.scheduleBranch && (
                       <span className="ml-2 font-mono">{p.scheduleCron} · {p.scheduleBranch}</span>
                     )}
                   </div>

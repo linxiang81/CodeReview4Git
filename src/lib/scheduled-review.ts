@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import cron from "node-cron"
 import { eq } from "drizzle-orm"
-import { getDb } from "@/db"
+import { getDb, type Db } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { fetchProject, runGit } from "@/lib/git"
@@ -284,8 +284,7 @@ async function runScheduledReviewLocked(projectId: number): Promise<number | nul
 
   // 去重查询 + 插入放在同一事务中，避免与 webhook 入队交错
   const insertedId = db.transaction((tx) => {
-    const again
- = findLatestEffectiveReviewForCommit(projectId, tip)
+    const again = findLatestEffectiveReviewForCommit(projectId, tip, tx as unknown as Db)
     if (again && isEffectivelyReviewed(again)) return null
     const now = nowIso()
     const inserted = tx

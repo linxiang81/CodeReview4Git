@@ -80,6 +80,10 @@ it("validates cron/branch when enabling schedule", async () => {
   expect(res.status).toBe(400)
   expect((await res.json()).error).toContain("审核分支名无效")
 
+  // 关闭状态下允许保存无效草稿（先关掉定时审核不应被校验拦住）
+  res = await patch({ scheduleEnabled: false, scheduleCron: "bad cron", scheduleBranch: "-bad" })
+  expect(res.status).toBe(200)
+
   res = await patch({
     scheduleEnabled: true,
     scheduleCron: "0 3 * * *",
@@ -95,6 +99,7 @@ it("validates cron/branch when enabling schedule", async () => {
     reviewPrompt: "重点检查并发",
   })
   expect(syncMock).toHaveBeenCalledWith(projectId)
+  expect((await res.json()).scheduleWarning).toBeNull()
 })
 
 it("skips queued auto records when auto review or schedule is disabled/changed", async () => {

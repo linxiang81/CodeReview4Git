@@ -45,11 +45,11 @@ export type ProjectDialogProject = {
   connectionEnabled: boolean | null
   llmConfigId: number | null
   status: string
-  codeReviewEnabled?: boolean
-  scheduleEnabled?: boolean
-  scheduleCron?: string | null
-  scheduleBranch?: string | null
-  reviewPrompt?: string | null
+  codeReviewEnabled: boolean
+  scheduleEnabled: boolean
+  scheduleCron: string | null
+  scheduleBranch: string | null
+  reviewPrompt: string | null
 }
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
@@ -338,24 +338,29 @@ export function ProjectDialog({
     setConfirming(true)
     setError(null)
     try {
+      const patchPayload = {
+        llmConfigId: llmConfigId ? Number(llmConfigId) : null,
+        notifyConfigIds: selectedNotifyIds,
+        status,
+        scheduleEnabled,
+        scheduleCron: scheduleCron.trim() || null,
+        scheduleBranch: scheduleBranch.trim() || null,
+        reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
+      }
       if (isCreate) {
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            llmConfigId: llmConfigId ? Number(llmConfigId) : null,
-            notifyConfigIds: selectedNotifyIds,
-            status,
-            scheduleEnabled,
-            scheduleCron: scheduleCron.trim() || null,
-            scheduleBranch: scheduleBranch.trim() || null,
-            reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
-          }),
+          body: JSON.stringify(patchPayload),
         })
         if (!patch.ok) {
           const data = await patch.json()
           setError(data.error ?? "保存审核配置失败")
           return
+        }
+        const data = await patch.json()
+        if (data.scheduleWarning) {
+          toast.warning("项目已创建，但定时任务同步失败", { description: data.scheduleWarning })
         }
         const cloneRes = await fetch(`/api/projects/${projectId}`, {
           method: "POST",
@@ -373,20 +378,16 @@ export function ProjectDialog({
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            llmConfigId: llmConfigId ? Number(llmConfigId) : null,
-            notifyConfigIds: selectedNotifyIds,
-            status,
-            scheduleEnabled,
-            scheduleCron: scheduleCron.trim() || null,
-            scheduleBranch: scheduleBranch.trim() || null,
-            reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
-          }),
+          body: JSON.stringify(patchPayload),
         })
         if (!patch.ok) {
           const data = await patch.json()
           setError(data.error ?? "保存失败")
           return
+        }
+        const data = await patch.json()
+        if (data.scheduleWarning) {
+          toast.warning("项目已保存，但定时任务同步失败", { description: data.scheduleWarning })
         }
         setConfirmDone(true)
         toast.success("项目已保存")
@@ -649,6 +650,7 @@ export function ProjectDialog({
                   id="pd-schedule-cron"
                   value={scheduleCron}
                   onChange={(e) => setScheduleCron(e.target.value)}
+                  maxLength={120}
                   placeholder="0 2 * * *"
                   className="font-mono text-xs"
                 />
@@ -659,6 +661,7 @@ export function ProjectDialog({
                   id="pd-schedule-branch"
                   value={scheduleBranch}
                   onChange={(e) => setScheduleBranch(e.target.value)}
+                  maxLength={128}
                   placeholder="main"
                   className="font-mono text-xs"
                 />
@@ -672,14 +675,21 @@ export function ProjectDialog({
               <Textarea
                 id="pd-review-prompt"
                 rows={5}
+                maxLength={4000}
                 value={reviewPrompt}
                 onChange={(e) => setReviewPrompt(e.target.value)}
                 placeholder="例如：重点关注并发安全、错误处理与接口兼容性……"
               />
               <p className="text-xs text-muted-foreground">
                 附加在 OCR 审核上下文基础上，对该项目的所有审核生效；留空表示不附加。
+                <span className="ml-2 font-mono">{reviewPrompt.length}/4000</span>
               </p>
             </div>
+            {!isCreate && scheduleEnabled && project?.codeReviewEnabled === false && (
+              <p className="rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+                当前项目「自动审核」已关闭，定时审核处于暂停状态；请到项目列表开启自动审核后定时任务才会执行。
+              </p>
+            )}
             <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
               定时审核同时受项目列表「自动审核」开关约束；「接收 Webhook 推送」关闭不影响定时审核。
               关闭定时审核后定时任务停止，已排队未执行的定时审核会被跳过。

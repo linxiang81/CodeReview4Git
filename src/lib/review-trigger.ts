@@ -8,5 +8,5 @@ export const REVIEW_TRIGGER_LABELS: Record<string, string> = {
 }
 
 export function formatTriggerType(value: string): string {
-  return REVIEW_TRIGGER_LABELS[value] ?? value
+  return Object.hasOwn(REVIEW_TRIGGER_LABELS, value) ? REVIEW_TRIGGER_LABELS[value] : value
 }

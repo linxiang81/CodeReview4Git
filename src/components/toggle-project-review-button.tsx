@@ -25,7 +25,13 @@ export function ToggleProjectReviewButton({
       })
       const data = await res.json()
       if (res.ok) {
-        toast.success(next ? "已开启自动审核" : "已关闭自动审核（push 与定时审核均停止）")
+        if (data.scheduleWarning) {
+          toast.warning("自动审核状态已保存，但定时任务同步失败", {
+            description: data.scheduleWarning,
+          })
+        } else {
+          toast.success(next ? "已开启自动审核" : "已关闭自动审核（push 与定时审核均停止）")
+        }
         router.refresh()
       } else {
         toast.error(data.error ?? "操作失败")

@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm"
-import { getDb } from "@/db"
+import { getDb, type Db } from "@/db"
 import { reviewRecords } from "@/db/schema"
 
 /** 仅作标记的 skipped 记录（不代表一次实际审核结果），不参与「最新有效记录」判定 */
@@ -63,24 +63,30 @@ export function listSuccessfulAutoReviewsForBranch(
     .all()
   if (rows.length === 0) return []
 
-  // retry 链溯源：判断源记录是否自动审核来源
+  // retry 链溯源：只按需向上批量查询 retry 的父记录，避免每次 tick 全量加载项目历史
   const kinds = new Map<number, { triggerType: string; retryOfId: number | null }>()
-  for (const r of db
-    .select({
-      id: reviewRecords.id,
-      triggerType: reviewRecords.triggerType,
-      retryOfId: reviewRecords.retryOfId,
-    })
-    .from(reviewRecords)
-    .where(eq(reviewRecords.projectId, projectId))
-    .all()) {
-    kinds.set(r.id, r)
+  for (const r of rows) kinds.set(r.id, { triggerType: r.triggerType, retryOfId: r.retryOfId })
+  function loadParents(ids: number[]) {
+    const missing = [...new Set(ids)].filter((id) => !kinds.has(id))
+    if (missing.length === 0) return
+    for (const r of db
+      .select({
+        id: reviewRecords.id,
+        triggerType: reviewRecords.triggerType,
+        retryOfId: reviewRecords.retryOfId,
+      })
+      .from(reviewRecords)
+      .where(inArray(reviewRecords.id, missing))
+      .all()) {
+      kinds.set(r.id, r)
+    }
   }
   function isAutoSource(row: typeof rows[number]): boolean {
     if (row.triggerType === "push" || row.triggerType === "schedule") return true
     if (row.triggerType !== "retry") return false
     let cur = row.retryOfId
     for (let hops = 0; hops < 64 && cur != null; hops++) {
+      if (!kinds.has(cur)) loadParents([cur])
       const parent = kinds.get(cur)
       if (!parent) return false
       if (parent.triggerType === "push" || parent.triggerType === "schedule") return true
@@ -93,11 +99,7 @@ export function listSuccessfulAutoReviewsForBranch(
   const out: { id: number; sha: string }[] = []
   for (const row of rows) {
     if (!isAutoSource(row)) continue
-    const sha =
-      normalizeFullCommitSha(row.commitSha) ??
-      (row.triggerType === "push" || row.triggerType === "schedule" || row.triggerType === "retry"
-        ? normalizeFullCommitSha(row.toRef)
-        : null)
+    const sha = normalizeFullCommitSha(row.commitSha) ?? normalizeFullCommitSha(row.toRef)
     if (sha) out.push({ id: row.id, sha })
   }
   return out
@@ -112,10 +114,10 @@ export function listSuccessfulAutoReviewsForBranch(
  * 标记类 skipped（duplicate / already_reviewed）不参与判定，故按 id 倒序取到的
  * 是最近一次实际执行结果（queued/running/success/partial/failed/其他 skipped）。
  */
-export function findLatestEffectiveReviewForCommit(projectId: number, sha: string) {
+export function findLatestEffectiveReviewForCommit(projectId: number, sha: string, executor?: Db) {
   const normalized = normalizeFullCommitSha(sha)
   if (!normalized) return undefined
-  const db = getDb()
+  const db = executor ?? getDb()
   return db
     .select()
     .from(reviewRecords)

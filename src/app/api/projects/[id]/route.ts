@@ -25,6 +25,10 @@ async function guard() {
   }
 }
 
+function errMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
 function busyResponse(e: unknown) {
   if (e instanceof ProjectBusyError) {
     return NextResponse.json({ error: PROJECT_BUSY_MESSAGE }, { status: 409 })
@@ -111,10 +115,13 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   const nextBranch =
     scheduleBranch === undefined ? (project.scheduleBranch?.trim() || null) : (scheduleBranch?.trim() || null)
   const nextScheduleEnabled = scheduleEnabled ?? project.scheduleEnabled
-  if (nextCron && !isValidScheduleCron(nextCron)) {
-    return NextResponse.json({ error: `cron 表达式无效: ${nextCron}` }, { status: 400 })
-  }
-  if (nextBranch) {
+  // 仅在最终启用定时审核时强校验：允许用户先把无效草稿关掉/保存其他字段
+  if (nextScheduleEnabled) {
+    if (!nextCron) return NextResponse.json({ error: "启用定时审核时必须填写 cron 表达式" }, { status: 400 })
+    if (!isValidScheduleCron(nextCron)) {
+      return NextResponse.json({ error: `cron 表达式无效: ${nextCron}` }, { status: 400 })
+    }
+    if (!nextBranch) return NextResponse.json({ error: "启用定时审核时必须指定审核分支" }, { status: 400 })
     const b = branchNameSchema.safeParse(nextBranch)
     if (!b.success) {
       return NextResponse.json(
@@ -122,10 +129,6 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
         { status: 400 },
       )
     }
-  }
-  if (nextScheduleEnabled) {
-    if (!nextCron) return NextResponse.json({ error: "启用定时审核时必须填写 cron 表达式" }, { status: 400 })
-    if (!nextBranch) return NextResponse.json({ error: "启用定时审核时必须指定审核分支" }, { status: 400 })
   }
   const nextReviewPrompt =
     reviewPrompt === undefined ? undefined : (reviewPrompt?.trim() ? reviewPrompt : null)
@@ -148,9 +151,28 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
     scheduleEnabled === false ||
     branchChanged
   ) {
-    db.transaction((tx) => {
+    const applied = db.transaction((tx) => {
+      // 事务内复核归档状态，避免与归档/删除并发时写入已删除项目或注册孤儿任务
+      const current = tx
+        .select({ deletedAt: projects.deletedAt })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .get()
+      if (!current || current.deletedAt) return false
       if (Object.keys(updates).length > 0) {
         tx.update(projects).set(updates).where(eq(projects.id, projectId)).run()
+      }
+      const skipQueuedSchedule = (skipReason: string) => {
+        tx.update(reviewRecords)
+          .set({ status: "skipped", skipReason, finishedAt: nowIso() })
+          .where(
+            and(
+              eq(reviewRecords.projectId, projectId),
+              eq(reviewRecords.status, "queued"),
+              eq(reviewRecords.triggerType, "schedule"),
+            ),
+          )
+          .run()
       }
       if (codeReviewEnabled === false) {
         // 自动审核总开关关闭：push 与定时审核的排队记录都跳过；
@@ -166,33 +188,16 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
           )
           .run()
       }
-      if (scheduleEnabled === false) {
-        tx.update(reviewRecords)
-          .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
-          .where(
-            and(
-              eq(reviewRecords.projectId, projectId),
-              eq(reviewRecords.status, "queued"),
-              eq(reviewRecords.triggerType, "schedule"),
-            ),
-          )
-          .run()
-      }
-      if (branchChanged) {
-        tx.update(reviewRecords)
-          .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
-          .where(
-            and(
-              eq(reviewRecords.projectId, projectId),
-              eq(reviewRecords.status, "queued"),
-              eq(reviewRecords.triggerType, "schedule"),
-            ),
-          )
-          .run()
-      }
+      if (scheduleEnabled === false) skipQueuedSchedule("schedule_disabled")
+      if (branchChanged) skipQueuedSchedule("schedule_branch_changed")
+      return true
     })
+    if (!applied) {
+      return NextResponse.json({ error: ARCHIVED_PROJECT_MESSAGE }, { status: 409 })
+    }
   }
   // 保存后同步定时调度（仅当本次改动了与调度相关的字段时；status 变化不影响调度结果）
+  let scheduleWarning: string | null = null
   if (
     scheduleEnabled !== undefined ||
     scheduleCron !== undefined ||
@@ -202,13 +207,14 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
     try {
       await syncProjectSchedule(projectId)
     } catch (e) {
-      console.error(`[schedule] 项目 ${projectId} 同步定时任务失败:`, (e as Error).message)
+      scheduleWarning = errMessage(e)
+      console.error(`[schedule] 项目 ${projectId} 同步定时任务失败:`, scheduleWarning)
     }
   }
   if (notifyConfigIds !== undefined) {
     setProjectNotifyConfigs(projectId, notifyConfigIds, db)
   }
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, scheduleWarning })
 }
 
 export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/[id]">) {
@@ -236,14 +242,14 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
         } catch (e) {
           hookWarning = (e as Error).message
         }
+        const { purgeProject } = await import("@/lib/project-deletion")
+        const result = purgeProject(projectId, db)
         try {
           const { stopProjectSchedule } = await import("@/lib/scheduled-review")
           await stopProjectSchedule(projectId)
         } catch (e) {
-          console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, (e as Error).message)
+          console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, errMessage(e))
         }
-        const { purgeProject } = await import("@/lib/project-deletion")
-        const result = purgeProject(projectId, db)
         if (project.localPath) {
           try {
             fs.rmSync(project.localPath, { recursive: true, force: true })
@@ -270,7 +276,7 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
     const { stopProjectSchedule } = await import("@/lib/scheduled-review")
     await stopProjectSchedule(projectId)
   } catch (e) {
-    console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, (e as Error).message)
+    console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, errMessage(e))
   }
   return NextResponse.json({
     ok: true,
@@ -350,8 +356,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
         db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
         try {
           await syncProjectSchedule(projectId)
-        } catch {
-          // 同步失败不影响克隆结果，后续 PATCH/重启会再同步
+        } catch (e) {
+          // 同步失败不影响克隆结果；带调度字段的 PATCH 或重启时会重新同步
+          console.error(`[schedule] 克隆后同步项目 ${projectId} 定时任务失败:`, errMessage(e))
         }
       }
       return NextResponse.json(result)

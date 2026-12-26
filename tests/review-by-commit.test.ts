@@ -48,6 +48,15 @@ it("finds the newest record across commit sources and ignores branch targets", (
     })
     expect(findLatestReviewByCommit(sha)?.id).toBe(resolvedBranchRetry.id)
     expect(getReviewCommitSha(resolvedBranchRetry)).toBe(sha)
+    // schedule 仅 toRef 为完整 SHA（无 commitSha）也要能按提交查回，其重试链同样识别
+    const scheduledByRef = review({ triggerType: "schedule", toRef: sha })
+    expect(findLatestReviewByCommit(sha)?.id).toBe(scheduledByRef.id)
+    expect(getReviewCommitSha(scheduledByRef)).toBe(sha)
+    const scheduledByRefRetry = review({
+      triggerType: "retry", toRef: sha, retryOfId: scheduledByRef.id,
+    })
+    expect(findLatestReviewByCommit(sha)?.id).toBe(scheduledByRefRetry.id)
+    expect(getReviewCommitSha(scheduledByRefRetry)).toBe(sha)
   } finally {
     sqlite.close()
   }

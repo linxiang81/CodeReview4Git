@@ -87,8 +87,12 @@ export function RestoreProjectDialog({
         setError(data.error ?? "恢复失败")
         return
       }
+      const warnings = [
+        data.webhookRegistered ? null : "webhook 未注册成功，可在项目菜单里手动重注册",
+        data.scheduleWarning ? `定时任务同步失败：${data.scheduleWarning}` : null,
+      ].filter(Boolean)
       toast.success(data.message ?? "恢复成功", {
-        description: data.webhookRegistered ? undefined : "webhook 未注册成功，可在项目菜单里手动重注册",
+        description: warnings.length > 0 ? warnings.join("；") : undefined,
       })
       setOpen(false)
       router.refresh()

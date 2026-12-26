@@ -177,6 +177,32 @@ function takeNextQueued(state: WorkerState): { id: number; projectId: number } |
   return pickNextQueued(rows, state.activeProjects, isProjectLocked)
 }
 
+const SUPPRESSED_SKIP_REASONS = new Set([
+  "code_review_disabled",
+  "schedule_disabled",
+  "schedule_branch_changed",
+])
+
+type AutoGateProject = {
+  codeReviewEnabled: boolean
+  scheduleEnabled: boolean
+  scheduleBranch: string | null
+}
+
+/** 自动审核门禁：返回应跳过的原因；null 表示可继续执行 */
+function autoReviewSkipReason(
+  project: AutoGateProject,
+  record: { triggerType: string; branch: string | null },
+): string | null {
+  const auto = record.triggerType === "push" || record.triggerType === "schedule"
+  if (auto && !project.codeReviewEnabled) return "code_review_disabled"
+  if (record.triggerType === "schedule") {
+    if (!project.scheduleEnabled) return "schedule_disabled"
+    if (record.branch !== project.scheduleBranch?.trim()) return "schedule_branch_changed"
+  }
+  return null
+}
+
 function markFailed(recordId: number, message: string) {
   const db = getDb()
   db.update(reviewRecords)
@@ -198,26 +224,11 @@ async function processRecord(recordId: number): Promise<boolean> {
     markFailed(recordId, "项目已删除")
     return false
   }
-  // 自动审核总开关控制 push 与 schedule；手动审核与重试照常执行
-  if ((record.triggerType === "push" || record.triggerType === "schedule") && !project.codeReviewEnabled) {
-    // 开关关闭后不再自动审核：已排队的自动审核记录直接跳过（不发送通知）
+  // 自动审核总开关控制 push 与 schedule；定时审核还被自身开关/分支配置约束；手动与重试照常执行
+  const skipReason = autoReviewSkipReason(project, record)
+  if (skipReason) {
     db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
-      .where(eq(reviewRecords.id, recordId))
-      .run()
-    return false
-  }
-  // 定时审核还被自身开关与分支配置约束（关闭/改分支后旧排队记录应跳过）
-  if (record.triggerType === "schedule" && !project.scheduleEnabled) {
-    db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
-      .where(eq(reviewRecords.id, recordId))
-      .run()
-    return false
-  }
-  if (record.triggerType === "schedule" && record.branch !== project.scheduleBranch?.trim()) {
-    db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
+      .set({ status: "skipped", skipReason, finishedAt: nowIso() })
       .where(eq(reviewRecords.id, recordId))
       .run()
     return false
@@ -248,13 +259,7 @@ async function notifyIfDone(recordId: number) {
     .from(reviewRecords)
     .where(eq(reviewRecords.id, recordId))
     .get()
-  if (
-    skipped?.skipReason === "code_review_disabled" ||
-    skipped?.skipReason === "schedule_disabled" ||
-    skipped?.skipReason === "schedule_branch_changed"
-  ) {
-    return
-  }
+  if (skipped?.skipReason && SUPPRESSED_SKIP_REASONS.has(skipped.skipReason)) return
   try {
     const { sendReviewNotification } = await import("@/lib/notify")
     const results = await sendReviewNotification(recordId)
@@ -512,26 +517,15 @@ async function runReview(
         .where(eq(projects.id, project.id))
         .get()
     : null
-  if (record.triggerType === "schedule" && gate && !gate.scheduleEnabled) {
-    db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
-      .where(eq(reviewRecords.id, recordId))
-      .run()
-    return
-  }
-  if (record.triggerType === "schedule" && gate && gate.scheduleBranch?.trim() !== record.branch) {
-    db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
-      .where(eq(reviewRecords.id, recordId))
-      .run()
-    return
-  }
-  if (autoTrigger && !gate?.codeReviewEnabled) {
-    db.update(reviewRecords)
-      .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
-      .where(eq(reviewRecords.id, recordId))
-      .run()
-    return
+  if (autoTrigger) {
+    const skipReason = gate ? autoReviewSkipReason(gate, record) : "code_review_disabled"
+    if (skipReason) {
+      db.update(reviewRecords)
+        .set({ status: "skipped", skipReason, finishedAt: nowIso() })
+        .where(eq(reviewRecords.id, recordId))
+        .run()
+      return
+    }
   }
 
   const reviewsDir = getReviewsDir()

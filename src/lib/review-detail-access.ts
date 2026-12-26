@@ -39,9 +39,10 @@ export function isFullCommitSha(value: string | null): value is string {
 
 // Push retries store a SHA in to_ref. Branch-comparison retries store a branch name there.
 const original = alias(reviewRecords, "original")
-/** 记录源头是否为 push（含 push 的重试链）。用于把 push 的判重与手动审核隔开 */
-export const hasPushTarget = sql`case ${reviewRecords.triggerType}
+/** 记录源头是否为自动审核（push/schedule，含其重试链）。用于把自动审核的判重与手动审核隔开 */
+export const hasAutoTarget = sql`case ${reviewRecords.triggerType}
   when 'push' then 1
+  when 'schedule' then 1
   when 'retry' then exists (
     with recursive source(id, kind, parent_id) as (
       select ${original.id}, ${original.triggerType}, ${original.retryOfId}
@@ -53,7 +54,7 @@ export const hasPushTarget = sql`case ${reviewRecords.triggerType}
       join source on ${original.id} = source.parent_id and ${original.id} < source.id
       where source.kind = 'retry'
     )
-    select 1 from source where kind = 'push'
+    select 1 from source where kind in ('push', 'schedule')
   )
   else 0
 end`
@@ -67,20 +68,22 @@ export function getReviewCommitSha(record: typeof reviewRecords.$inferSelect) {
     return record.commitSha.toLowerCase()
   }
   if (!isFullCommitSha(record.toRef)) return null
-  if (record.triggerType === "push") return record.toRef.toLowerCase()
+  if (record.triggerType === "push" || record.triggerType === "schedule") {
+    return record.toRef.toLowerCase()
+  }
   if (record.triggerType !== "retry") return null
 
-  const pushRetry = getDb().select({ id: reviewRecords.id }).from(reviewRecords)
-    .where(and(eq(reviewRecords.id, record.id), hasPushTarget)).get()
-  return pushRetry ? record.toRef.toLowerCase() : null
+  const autoRetry = getDb().select({ id: reviewRecords.id }).from(reviewRecords)
+    .where(and(eq(reviewRecords.id, record.id), hasAutoTarget)).get()
+  return autoRetry ? record.toRef.toLowerCase() : null
 }
 
 export function findLatestReviewByCommit(sha: string) {
   const db = getDb()
-  const newestPush = db.select({ id: reviewRecords.id }).from(reviewRecords)
-    .where(and(sql`${reviewRecords.toRef} collate nocase = ${sha}`, hasPushTarget))
+  const newestAuto = db.select({ id: reviewRecords.id }).from(reviewRecords)
+    .where(and(sql`${reviewRecords.toRef} collate nocase = ${sha}`, hasAutoTarget))
     .orderBy(desc(reviewRecords.id)).limit(1)
-  const newestManual = db.select({ id: reviewRecords.id }).from(reviewRecords)
+  const newestByCommitSha = db.select({ id: reviewRecords.id }).from(reviewRecords)
     .where(and(
       sql`${reviewRecords.commitSha} collate nocase = ${sha}`,
       inArray(reviewRecords.triggerType, ["manual_commit", "manual_branch", "schedule", "retry"]),
@@ -88,6 +91,6 @@ export function findLatestReviewByCommit(sha: string) {
     .orderBy(desc(reviewRecords.id)).limit(1)
 
   return db.select().from(reviewRecords).where(eq(reviewRecords.id, sql`
-    max(coalesce((${newestPush}), 0), coalesce((${newestManual}), 0))
+    max(coalesce((${newestAuto}), 0), coalesce((${newestByCommitSha}), 0))
   `)).get()
 }
