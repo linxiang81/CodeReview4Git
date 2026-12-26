@@ -2,16 +2,21 @@ import { NextResponse } from "next/server"
 import { and, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
-import { projects, reviewRecords } from "@/db/schema"
+import { projectNotifyConfigs, projects, reviewRecords } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
-import { findMissingConfigIds, setProjectNotifyConfigs } from "@/lib/notification-configs"
+import { findMissingConfigIds } from "@/lib/notification-configs"
 import { resolveProjectCreds } from "@/lib/git-connections"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 import { PROJECT_BUSY_MESSAGE, ProjectBusyError, withProjectLock } from "@/lib/project-lock"
 import { branchNameSchema } from "@/lib/manual-review-schema"
-import { isValidScheduleCron, syncProjectSchedule } from "@/lib/scheduled-review"
+import {
+  SCHEDULE_SYNC_FAILED_WARNING,
+  isValidScheduleCron,
+  syncProjectSchedule,
+  toErrorMessage,
+} from "@/lib/scheduled-review"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -23,10 +28,6 @@ async function guard() {
     const status = e instanceof AuthError ? e.status : 500
     return NextResponse.json({ error: (e as Error).message }, { status })
   }
-}
-
-function errMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
 }
 
 function busyResponse(e: unknown) {
@@ -147,6 +148,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
     scheduleBranch !== undefined && (project.scheduleBranch?.trim() || null) !== nextBranch
   if (
     Object.keys(updates).length > 0 ||
+    notifyConfigIds !== undefined ||
     codeReviewEnabled === false ||
     scheduleEnabled === false ||
     branchChanged
@@ -190,6 +192,15 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       }
       if (scheduleEnabled === false) skipQueuedSchedule("schedule_disabled")
       if (branchChanged) skipQueuedSchedule("schedule_branch_changed")
+      if (notifyConfigIds !== undefined) {
+        const ids = [...new Set(notifyConfigIds)]
+        tx.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
+        if (ids.length > 0) {
+          tx.insert(projectNotifyConfigs)
+            .values(ids.map((configId) => ({ projectId, configId })))
+            .run()
+        }
+      }
       return true
     })
     if (!applied) {
@@ -207,12 +218,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
     try {
       await syncProjectSchedule(projectId)
     } catch (e) {
-      scheduleWarning = errMessage(e)
-      console.error(`[schedule] 项目 ${projectId} 同步定时任务失败:`, scheduleWarning)
+      scheduleWarning = SCHEDULE_SYNC_FAILED_WARNING
+      console.error(`[schedule] 项目 ${projectId} 同步定时任务失败:`, toErrorMessage(e))
     }
-  }
-  if (notifyConfigIds !== undefined) {
-    setProjectNotifyConfigs(projectId, notifyConfigIds, db)
   }
   return NextResponse.json({ ok: true, scheduleWarning })
 }
@@ -248,7 +256,7 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
           const { stopProjectSchedule } = await import("@/lib/scheduled-review")
           await stopProjectSchedule(projectId)
         } catch (e) {
-          console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, errMessage(e))
+          console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, toErrorMessage(e))
         }
         if (project.localPath) {
           try {
@@ -276,7 +284,7 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
     const { stopProjectSchedule } = await import("@/lib/scheduled-review")
     await stopProjectSchedule(projectId)
   } catch (e) {
-    console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, errMessage(e))
+    console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, toErrorMessage(e))
   }
   return NextResponse.json({
     ok: true,
@@ -352,16 +360,18 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
       const result = await withProjectLock(projectId, () =>
         cloneProject(project.gitUrl, creds, destPath),
       )
+      let scheduleWarning: string | null = null
       if (result.ok) {
         db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
         try {
           await syncProjectSchedule(projectId)
         } catch (e) {
           // 同步失败不影响克隆结果；带调度字段的 PATCH 或重启时会重新同步
-          console.error(`[schedule] 克隆后同步项目 ${projectId} 定时任务失败:`, errMessage(e))
+          scheduleWarning = SCHEDULE_SYNC_FAILED_WARNING
+          console.error(`[schedule] 克隆后同步项目 ${projectId} 定时任务失败:`, toErrorMessage(e))
         }
       }
-      return NextResponse.json(result)
+      return NextResponse.json({ ...result, scheduleWarning })
     } catch (e) {
       return busyResponse(e)
     }

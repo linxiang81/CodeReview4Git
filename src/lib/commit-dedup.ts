@@ -66,9 +66,13 @@ export function listSuccessfulAutoReviewsForBranch(
   // retry 链溯源：只按需向上批量查询 retry 的父记录，避免每次 tick 全量加载项目历史
   const kinds = new Map<number, { triggerType: string; retryOfId: number | null }>()
   for (const r of rows) kinds.set(r.id, { triggerType: r.triggerType, retryOfId: r.retryOfId })
-  function loadParents(ids: number[]) {
-    const missing = [...new Set(ids)].filter((id) => !kinds.has(id))
+  const missingParents = new Set<number>()
+  function loadParents(ids: (number | null)[]) {
+    const missing = [...new Set(ids)].filter(
+      (id): id is number => id != null && !kinds.has(id) && !missingParents.has(id),
+    )
     if (missing.length === 0) return
+    const found = new Set<number>()
     for (const r of db
       .select({
         id: reviewRecords.id,
@@ -76,11 +80,20 @@ export function listSuccessfulAutoReviewsForBranch(
         retryOfId: reviewRecords.retryOfId,
       })
       .from(reviewRecords)
-      .where(inArray(reviewRecords.id, missing))
+      .where(
+        and(
+          eq(reviewRecords.projectId, projectId),
+          inArray(reviewRecords.id, missing),
+        ),
+      )
       .all()) {
       kinds.set(r.id, r)
+      found.add(r.id)
     }
+    // 负缓存：同一缺失父 id 不再重复查库
+    for (const id of missing) if (!found.has(id)) missingParents.add(id)
   }
+  loadParents(rows.filter((r) => r.triggerType === "retry").map((r) => r.retryOfId))
   function isAutoSource(row: typeof rows[number]): boolean {
     if (row.triggerType === "push" || row.triggerType === "schedule") return true
     if (row.triggerType !== "retry") return false
@@ -114,7 +127,11 @@ export function listSuccessfulAutoReviewsForBranch(
  * 标记类 skipped（duplicate / already_reviewed）不参与判定，故按 id 倒序取到的
  * 是最近一次实际执行结果（queued/running/success/partial/failed/其他 skipped）。
  */
-export function findLatestEffectiveReviewForCommit(projectId: number, sha: string, executor?: Db) {
+export function findLatestEffectiveReviewForCommit(
+  projectId: number,
+  sha: string,
+  executor?: Pick<Db, "select">,
+) {
   const normalized = normalizeFullCommitSha(sha)
   if (!normalized) return undefined
   const db = executor ?? getDb()

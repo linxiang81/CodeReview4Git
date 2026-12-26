@@ -50,6 +50,7 @@ export type ProjectDialogProject = {
   scheduleCron: string | null
   scheduleBranch: string | null
   reviewPrompt: string | null
+  localPath: string | null
 }
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
@@ -347,53 +348,67 @@ export function ProjectDialog({
         scheduleBranch: scheduleBranch.trim() || null,
         reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
       }
+      const readJson = async (res: Response) =>
+        (await res.json().catch(() => ({}))) as Record<string, unknown>
       if (isCreate) {
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(patchPayload),
         })
+        const data = await readJson(patch)
         if (!patch.ok) {
-          const data = await patch.json()
-          setError(data.error ?? "保存审核配置失败")
+          setError(typeof data.error === "string" ? data.error : "保存审核配置失败")
           return
-        }
-        const data = await patch.json()
-        if (data.scheduleWarning) {
-          toast.warning("项目已创建，但定时任务同步失败", { description: data.scheduleWarning })
         }
         const cloneRes = await fetch(`/api/projects/${projectId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "clone" }),
         })
-        const cloneData = await cloneRes.json()
+        const cloneData = await readJson(cloneRes)
         if (!cloneRes.ok || cloneData.ok === false) {
-          setError(`克隆失败: ${cloneData.message ?? cloneData.error ?? "未知错误"}（项目已创建，可稍后在列表中重试同步）`)
+          const detail =
+            typeof cloneData.message === "string"
+              ? cloneData.message
+              : typeof cloneData.error === "string"
+                ? cloneData.error
+                : "未知错误"
+          setError(`克隆失败: ${detail}（项目已创建，可稍后在列表中重试同步）`)
           return
         }
         setConfirmDone(true)
-        toast.success("项目创建完成")
+        const warning =
+          (typeof cloneData.scheduleWarning === "string" && cloneData.scheduleWarning) ||
+          (typeof data.scheduleWarning === "string" && data.scheduleWarning) ||
+          null
+        if (warning) {
+          toast.warning("项目已创建，但定时任务同步失败", { description: warning })
+        } else {
+          toast.success("项目创建完成")
+        }
       } else {
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(patchPayload),
         })
+        const data = await readJson(patch)
         if (!patch.ok) {
-          const data = await patch.json()
-          setError(data.error ?? "保存失败")
+          setError(typeof data.error === "string" ? data.error : "保存失败")
           return
         }
-        const data = await patch.json()
-        if (data.scheduleWarning) {
-          toast.warning("项目已保存，但定时任务同步失败", { description: data.scheduleWarning })
-        }
         setConfirmDone(true)
-        toast.success("项目已保存")
+        if (typeof data.scheduleWarning === "string" && data.scheduleWarning) {
+          toast.warning("项目已保存，但定时任务同步失败", { description: data.scheduleWarning })
+        } else {
+          toast.success("项目已保存")
+        }
       }
       setOpen(false)
       router.refresh()
+    } catch {
+      setError("网络异常，请稍后重试")
     } finally {
       setConfirming(false)
     }
@@ -685,6 +700,11 @@ export function ProjectDialog({
                 <span className="ml-2 font-mono">{reviewPrompt.length}/4000</span>
               </p>
             </div>
+            {!isCreate && scheduleEnabled && project?.localPath === null && (
+              <p className="rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+                项目尚未克隆，克隆完成前定时审核不会执行。
+              </p>
+            )}
             {!isCreate && scheduleEnabled && project?.codeReviewEnabled === false && (
               <p className="rounded-md bg-destructive/10 p-3 text-xs text-destructive">
                 当前项目「自动审核」已关闭，定时审核处于暂停状态；请到项目列表开启自动审核后定时任务才会执行。

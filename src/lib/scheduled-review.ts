@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import cron from "node-cron"
 import { eq } from "drizzle-orm"
-import { getDb, type Db } from "@/db"
+import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
 import { fetchProject, runGit } from "@/lib/git"
@@ -48,6 +48,13 @@ function isScheduleEligible(project: {
   const expr = project.scheduleCron?.trim()
   if (!expr || !cron.validate(expr)) return false
   return !!project.scheduleBranch?.trim()
+}
+
+export const SCHEDULE_SYNC_FAILED_WARNING = "定时任务同步失败，请稍后重试或查看服务器日志"
+
+/** 安全提取异常信息（仅用于服务端日志/内部处理，不直接透传给客户端） */
+export function toErrorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
 export function isValidScheduleCron(expr: string): boolean {
@@ -284,7 +291,7 @@ async function runScheduledReviewLocked(projectId: number): Promise<number | nul
 
   // 去重查询 + 插入放在同一事务中，避免与 webhook 入队交错
   const insertedId = db.transaction((tx) => {
-    const again = findLatestEffectiveReviewForCommit(projectId, tip, tx as unknown as Db)
+    const again = findLatestEffectiveReviewForCommit(projectId, tip, tx)
     if (again && isEffectivelyReviewed(again)) return null
     const now = nowIso()
     const inserted = tx

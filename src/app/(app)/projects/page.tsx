@@ -24,6 +24,26 @@ import { Pagination } from "@/components/pagination"
 import { cn } from "@/lib/utils"
 import { Clock } from "lucide-react"
 
+type ScheduleBadgeState = {
+  variant: "default" | "outline"
+  label: string
+  note: string
+}
+
+function getScheduleBadgeState(p: {
+  deletedAt: string | null
+  scheduleEnabled: boolean
+  codeReviewEnabled: boolean
+  localPath: string | null
+}): ScheduleBadgeState | null {
+  if (p.deletedAt || !p.scheduleEnabled) return null
+  if (!p.localPath) return { variant: "outline", label: "定时审核（未就绪）", note: "项目尚未克隆" }
+  if (!p.codeReviewEnabled) {
+    return { variant: "outline", label: "定时审核（已暂停）", note: "自动审核已关闭，定时任务暂停" }
+  }
+  return { variant: "default", label: "定时审核", note: "" }
+}
+
 export const dynamic = "force-dynamic"
 
 export default async function ProjectsPage(props: {
@@ -210,30 +230,25 @@ export default async function ProjectsPage(props: {
             )}
             {rows.map((p) => {
               const conn = p.gitConnectionId ? connectionMap.get(p.gitConnectionId) : undefined
+              const scheduleBadge = getScheduleBadgeState(p)
               return (
               <TableRow key={p.id}>
                 <TableCell>{p.id}</TableCell>
                 <TableCell className="font-medium">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span>{p.name}</span>
-                    {!p.deletedAt && p.scheduleEnabled && (() => {
-                      const ready = p.codeReviewEnabled && !!p.localPath
-                      const pausedText = !p.localPath
-                        ? "项目尚未克隆"
-                        : !p.codeReviewEnabled
-                          ? "自动审核已关闭，定时任务暂停"
-                          : ""
-                      return (
-                        <Badge
-                          variant={ready ? "default" : "outline"}
-                          className="gap-1"
-                          title={`定时审核：${p.scheduleCron ?? "-"}（${p.scheduleBranch ?? "-"}）${pausedText ? `；${pausedText}` : ""}`}
-                        >
-                          <Clock className="size-3" />
-                          {ready ? "定时审核" : !p.localPath ? "定时审核（未就绪）" : "定时审核（已暂停）"}
-                        </Badge>
-                      )
-                    })()}
+                    {scheduleBadge && (
+                      <Badge
+                        variant={scheduleBadge.variant}
+                        className="gap-1"
+                        title={`定时审核：${p.scheduleCron ?? "-"}（${p.scheduleBranch ?? "-"}）${
+                          scheduleBadge.note ? `；${scheduleBadge.note}` : ""
+                        }`}
+                      >
+                        <Clock className="size-3" />
+                        {scheduleBadge.label}
+                      </Badge>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {p.slug}
