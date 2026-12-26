@@ -122,7 +122,7 @@ export default async function DashboardPage() {
                   <TableCell>{r.projectName}</TableCell>
                   <TableCell>{r.branch ?? "-"}</TableCell>
                   <TableCell>
-                    <ReviewStatusBadge status={r.status} />
+                    <ReviewStatusBadge status={r.status} short />
                   </TableCell>
                   <TableCell>{r.commentsCount ?? "-"}</TableCell>
                   <TableCell className="text-xs">

@@ -241,7 +241,7 @@ export default async function ReviewsPage(props: {
                 {me && <TableCell>{r.mainAuthorName ?? "-"}</TableCell>}
                 <TableCell>
                   <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
-                    <ReviewStatusBadge status={r.status} />
+                    <ReviewStatusBadge status={r.status} short />
                     {r.status === "queued" && (
                       <span className="text-xs text-muted-foreground">
                         第 {queuePosition.get(r.id) ?? "-"} 位

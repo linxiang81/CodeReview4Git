@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
-import { REVIEW_STATUS_LABEL } from "@/lib/review-status"
+import { REVIEW_STATUS_LABEL, REVIEW_STATUS_LIST_LABEL } from "@/lib/review-status"
 
 function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" | "warning" {
   if (status === "success") return "default"
@@ -10,11 +10,20 @@ function statusVariant(status: string): "default" | "secondary" | "destructive" 
   return "secondary"
 }
 
-/** 审核状态徽章：所有状态统一宽度，保证不同行的包围框大小一致 */
-export function ReviewStatusBadge({ status, className }: { status: string; className?: string }) {
+/** 审核状态徽章：所有状态统一宽度，保证不同行的包围框大小一致；short 用于列表展示「部分」短标签 */
+export function ReviewStatusBadge({
+  status,
+  short = false,
+  className,
+}: {
+  status: string
+  short?: boolean
+  className?: string
+}) {
+  const labels = short ? REVIEW_STATUS_LIST_LABEL : REVIEW_STATUS_LABEL
   return (
     <Badge variant={statusVariant(status)} className={cn("w-16 justify-center whitespace-nowrap", className)}>
-      {REVIEW_STATUS_LABEL[status as keyof typeof REVIEW_STATUS_LABEL] ?? status}
+      {labels[status as keyof typeof labels] ?? status}
     </Badge>
   )
 }
