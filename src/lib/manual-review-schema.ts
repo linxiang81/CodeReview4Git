@@ -51,6 +51,30 @@ export const branchNameSchema = z
   .refine((v) => !v.startsWith("/") && !v.endsWith("/"), "分支名不能以 / 开头或结尾")
   .refine((v) => !v.endsWith(".") && !v.endsWith(".lock"), "分支名不能以 . 或 .lock 结尾")
 
+export type ParsedOptionalBranch =
+  | { ok: true; value: string | null }
+  | { ok: false; message: string }
+
+/**
+ * 校验可选的分支名字段（如默认分支）：null / 空串 / 纯空白视为未配置，
+ * 非空须通过 branchNameSchema 并 trim。
+ */
+export function parseOptionalBranchName(
+  value: string | null | undefined,
+  label = "分支名",
+): ParsedOptionalBranch {
+  const trimmed = value?.trim()
+  if (!trimmed) return { ok: true, value: null }
+  const parsed = branchNameSchema.safeParse(trimmed)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: `${label}无效: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+    }
+  }
+  return { ok: true, value: parsed.data }
+}
+
 /** 手动审核入参：分支比较 / Commit 对比两种模式 */
 export const manualReviewSchema = z.discriminatedUnion("mode", [
   z.object({

@@ -7,6 +7,7 @@ import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
 import { makeWebhookSecret, testConnectionPlain } from "@/lib/git"
 import { getConnection, resolveCreds, verifyApiCredentials } from "@/lib/git-connections"
 import { slugify } from "@/lib/slug"
+import { parseOptionalBranchName } from "@/lib/manual-review-schema"
 
 // 创建弹窗第 1 步：测试连接 → 通过即预创建项目行并注册 webhook（克隆在最终确认时执行）
 export async function POST(request: Request) {
@@ -36,6 +37,11 @@ export async function POST(request: Request) {
     )
   }
   const data = parsed.data
+  const parsedDefault = parseOptionalBranchName(data.defaultBranch, "默认分支名")
+  if (!parsedDefault.ok) {
+    return NextResponse.json({ error: parsedDefault.message }, { status: 400 })
+  }
+  const defaultBranch = parsedDefault.value
 
   if (!/^https?:\/\/.+/.test(data.gitUrl)) {
     return NextResponse.json({ error: "仓库地址必须以 http(s):// 开头" }, { status: 400 })
@@ -82,7 +88,7 @@ export async function POST(request: Request) {
       gitConnectionId: connection.id,
       platform: connection.platform,
       apiBaseUrl: connection.apiBaseUrl,
-      defaultBranch: data.defaultBranch ?? null,
+      defaultBranch,
       webhookSecret: makeWebhookSecret(),
       llmConfigId: null,
       status: "active",

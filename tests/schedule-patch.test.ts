@@ -105,6 +105,31 @@ it("validates cron/branch when enabling schedule", async () => {
   expect((await res.json()).scheduleWarning).toBeNull()
 })
 
+it("validates and normalizes defaultBranch on patch", async () => {
+  let res = await patch({ defaultBranch: "-bad" })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toContain("默认分支名无效")
+
+  res = await patch({ defaultBranch: "a..b" })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toContain("默认分支名无效")
+  expect(getDb().select().from(schema.projects).all()[0].defaultBranch).toBeNull()
+
+  res = await patch({ defaultBranch: "  release/v1  " })
+  expect(res.status).toBe(200)
+  expect(getDb().select().from(schema.projects).all()[0].defaultBranch).toBe("release/v1")
+
+  res = await patch({ defaultBranch: "   " })
+  expect(res.status).toBe(200)
+  expect(getDb().select().from(schema.projects).all()[0].defaultBranch).toBeNull()
+
+  res = await patch({ defaultBranch: "main" })
+  expect(res.status).toBe(200)
+  res = await patch({ defaultBranch: null })
+  expect(res.status).toBe(200)
+  expect(getDb().select().from(schema.projects).all()[0].defaultBranch).toBeNull()
+})
+
 it("skips queued auto records when auto review or schedule is disabled/changed", async () => {
   const db = getDb()
   const insert = (values: {

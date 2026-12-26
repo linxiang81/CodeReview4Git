@@ -10,7 +10,7 @@ import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 import { PROJECT_BUSY_MESSAGE, ProjectBusyError, withProjectLock } from "@/lib/project-lock"
-import { branchNameSchema } from "@/lib/manual-review-schema"
+import { parseOptionalBranchName } from "@/lib/manual-review-schema"
 import {
   SCHEDULE_SYNC_FAILED_WARNING,
   isValidScheduleCron,
@@ -123,12 +123,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       return NextResponse.json({ error: `cron 表达式无效: ${nextCron}` }, { status: 400 })
     }
     if (!nextBranch) return NextResponse.json({ error: "启用定时审核时必须指定审核分支" }, { status: 400 })
-    const b = branchNameSchema.safeParse(nextBranch)
-    if (!b.success) {
-      return NextResponse.json(
-        { error: `审核分支名无效: ${b.error.issues.map((i) => i.message).join("; ")}` },
-        { status: 400 },
-      )
+    const parsedBranch = parseOptionalBranchName(nextBranch, "审核分支名")
+    if (!parsedBranch.ok) {
+      return NextResponse.json({ error: parsedBranch.message }, { status: 400 })
     }
   }
   const nextReviewPrompt =
@@ -137,19 +134,11 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
   if (defaultBranch !== undefined) {
-    const trimmedDefault = defaultBranch?.trim() || null
-    if (trimmedDefault) {
-      const b = branchNameSchema.safeParse(trimmedDefault)
-      if (!b.success) {
-        return NextResponse.json(
-          { error: `默认分支名无效: ${b.error.issues.map((i) => i.message).join("; ")}` },
-          { status: 400 },
-        )
-      }
-      updates.defaultBranch = b.data
-    } else {
-      updates.defaultBranch = null
+    const parsedDefault = parseOptionalBranchName(defaultBranch, "默认分支名")
+    if (!parsedDefault.ok) {
+      return NextResponse.json({ error: parsedDefault.message }, { status: 400 })
     }
+    updates.defaultBranch = parsedDefault.value
   }
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status

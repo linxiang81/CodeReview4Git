@@ -8,6 +8,7 @@ import { cloneProject, makeWebhookSecret } from "@/lib/git"
 import { getConnection, resolveCreds, verifyApiCredentials } from "@/lib/git-connections"
 import { getReposDir } from "@/lib/data-dir"
 import { slugify } from "@/lib/slug"
+import { parseOptionalBranchName } from "@/lib/manual-review-schema"
 import path from "node:path"
 
 export async function GET() {
@@ -63,6 +64,10 @@ export async function POST(request: Request) {
     )
   }
   const data = parsed.data
+  const parsedDefault = parseOptionalBranchName(data.defaultBranch, "默认分支名")
+  if (!parsedDefault.ok) {
+    return NextResponse.json({ error: parsedDefault.message }, { status: 400 })
+  }
   if (!/^https?:\/\/.+/.test(data.gitUrl)) {
     return NextResponse.json({ error: "仓库地址必须以 http(s):// 开头" }, { status: 400 })
   }
@@ -97,7 +102,7 @@ export async function POST(request: Request) {
       gitConnectionId: connection.id,
       platform: connection.platform,
       apiBaseUrl: connection.apiBaseUrl,
-      defaultBranch: data.defaultBranch ?? null,
+      defaultBranch: parsedDefault.value,
       webhookSecret: makeWebhookSecret(),
       llmConfigId: data.llmConfigId ?? null,
       status: "active",
