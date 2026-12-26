@@ -136,7 +136,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
 
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
-  if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch
+  if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch?.trim() || null
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
   if (codeReviewEnabled !== undefined) updates.codeReviewEnabled = codeReviewEnabled

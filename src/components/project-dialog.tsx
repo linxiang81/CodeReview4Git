@@ -230,6 +230,7 @@ export function ProjectDialog({
         setScheduleBranch("")
         setReviewPrompt("")
       } else {
+        setDefaultBranch(project?.defaultBranch ?? "")
         setLlmConfigId(project?.llmConfigId ? String(project.llmConfigId) : "")
         setStatus(project?.status ?? "active")
         setSelectedNotifyIds(notifyConfigIds ?? [])
@@ -274,7 +275,7 @@ export function ProjectDialog({
           name: name.trim(),
           gitUrl: gitUrl.trim(),
           gitConnectionId: Number(connectionId),
-          defaultBranch: defaultBranch || null,
+          defaultBranch: defaultBranch.trim() || null,
         }),
       })
       const data = await res.json()
@@ -340,6 +341,7 @@ export function ProjectDialog({
     setError(null)
     try {
       const patchPayload = {
+        defaultBranch: defaultBranch.trim() || null,
         llmConfigId: llmConfigId ? Number(llmConfigId) : null,
         notifyConfigIds: selectedNotifyIds,
         status,
@@ -450,7 +452,7 @@ export function ProjectDialog({
           <DialogDescription>
             {isCreate
               ? "第 1 步测试连接通过后即创建项目，克隆在最后确认时执行"
-              : "仓库与连接创建后锁定；LLM、Webhook、通知配置、定时审核可调整"}
+              : "仓库地址与连接创建后锁定；默认分支、LLM、Webhook、通知配置、定时审核可调整"}
           </DialogDescription>
         </DialogHeader>
         <StepIndicator current={step} />
@@ -474,8 +476,13 @@ export function ProjectDialog({
                   placeholder="main"
                   value={defaultBranch}
                   onChange={(e) => setDefaultBranch(e.target.value)}
-                  disabled={page1Locked}
+                  disabled={isCreate && !!createdId}
                 />
+                <p className="text-xs text-muted-foreground">
+                  {isCreate
+                    ? "可选；用于首推与定时审核的范围基准计算，留空自动选择。"
+                    : "用于首推与定时审核的范围基准计算；留空自动选择。"}
+                </p>
               </div>
             </div>
             <div className="space-y-2">
