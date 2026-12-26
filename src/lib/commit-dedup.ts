@@ -69,7 +69,7 @@ export function listSuccessfulAutoReviewsForBranch(
   const missingParents = new Set<number>()
   function loadParents(ids: (number | null)[]) {
     const missing = [...new Set(ids)].filter(
-      (id): id is number => id != null && !kinds.has(id) && !missingParents.has(id),
+      (id): id is number => id !== null && !kinds.has(id) && !missingParents.has(id),
     )
     if (missing.length === 0) return
     const found = new Set<number>()

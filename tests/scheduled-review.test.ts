@@ -176,3 +176,34 @@ describe("listSuccessfulAutoReviewsForBranch", () => {
     expect(manualRetry.triggerType).toBe("retry")
   })
 })
+
+describe("listSuccessfulAutoReviewsForBranch retry ancestry isolation", () => {
+  it("rejects retries whose parent is in another project, missing, or null", () => {
+    const a = "f".repeat(40)
+    const otherProject = getDb().insert(schema.projects).values({
+      name: "Other", slug: "other", gitUrl: "https://example.invalid/other.git", createdAt,
+    }).returning().get()
+    const foreignPush = getDb().insert(schema.reviewRecords).values({
+      projectId: otherProject.id,
+      triggerType: "push",
+      branch: "main",
+      toRef: a,
+      status: "success",
+      createdAt,
+    }).returning().get()
+    review({ triggerType: "retry", branch: "main", retryOfId: foreignPush.id, toRef: a })
+    review({ triggerType: "retry", branch: "main", retryOfId: 999999, toRef: a })
+    review({ triggerType: "retry", branch: "main", retryOfId: null, toRef: a })
+    expect(listSuccessfulAutoReviewsForBranch(projectId, "main")).toEqual([])
+
+    // 同项目内多级 retry 仍可溯源到 push
+    const push = review({ triggerType: "push", branch: "main", toRef: a })
+    const r1 = review({ triggerType: "retry", branch: "main", retryOfId: push.id, toRef: a })
+    const r2 = review({ triggerType: "retry", branch: "main", retryOfId: r1.id, toRef: a })
+    expect(listSuccessfulAutoReviewsForBranch(projectId, "main")).toEqual([
+      { id: r2.id, sha: a },
+      { id: r1.id, sha: a },
+      { id: push.id, sha: a },
+    ])
+  })
+})

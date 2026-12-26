@@ -117,7 +117,7 @@ export function syncProjectSchedule(projectId: number): Promise<boolean> {
       expr,
       () => {
         void runScheduledReview(projectId).catch((e) => {
-          console.error(`[schedule] 项目 ${projectId} 定时审核执行异常:`, (e as Error).message)
+          console.error(`[schedule] 项目 ${projectId} 定时审核执行异常:`, toErrorMessage(e))
         })
       },
       { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -140,7 +140,7 @@ export async function startProjectSchedules(): Promise<void> {
     try {
       await syncProjectSchedule(row.id)
     } catch (e) {
-      console.error(`[schedule] 项目 ${row.id} 恢复定时任务失败:`, (e as Error).message)
+      console.error(`[schedule] 项目 ${row.id} 恢复定时任务失败:`, toErrorMessage(e))
     }
   }
 }

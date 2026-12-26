@@ -348,8 +348,15 @@ export function ProjectDialog({
         scheduleBranch: scheduleBranch.trim() || null,
         reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
       }
-      const readJson = async (res: Response) =>
-        (await res.json().catch(() => ({}))) as Record<string, unknown>
+      const readJson = async (res: Response): Promise<Record<string, unknown> | null> => {
+        try {
+          const data: unknown = await res.json()
+          if (data === null || typeof data !== "object" || Array.isArray(data)) return null
+          return data as Record<string, unknown>
+        } catch {
+          return null
+        }
+      }
       if (isCreate) {
         const patch = await fetch(`/api/projects/${projectId}`, {
           method: "PATCH",
@@ -358,30 +365,39 @@ export function ProjectDialog({
         })
         const data = await readJson(patch)
         if (!patch.ok) {
-          setError(typeof data.error === "string" ? data.error : "保存审核配置失败")
+          const err = data && typeof data.error === "string" ? data.error : "保存审核配置失败"
+          setError(err)
           return
         }
+        if (!data) {
+          setError("保存响应异常，请稍后重试")
+          return
+        }
+        const patchWarning =
+          typeof data.scheduleWarning === "string" && data.scheduleWarning
+            ? data.scheduleWarning
+            : null
         const cloneRes = await fetch(`/api/projects/${projectId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "clone" }),
         })
         const cloneData = await readJson(cloneRes)
-        if (!cloneRes.ok || cloneData.ok === false) {
-          const detail =
-            typeof cloneData.message === "string"
-              ? cloneData.message
-              : typeof cloneData.error === "string"
-                ? cloneData.error
-                : "未知错误"
+        if (!cloneRes.ok || !cloneData || cloneData.ok !== true) {
+          let detail = "未知错误"
+          if (cloneData) {
+            if (typeof cloneData.message === "string") detail = cloneData.message
+            else if (typeof cloneData.error === "string") detail = cloneData.error
+          }
           setError(`克隆失败: ${detail}（项目已创建，可稍后在列表中重试同步）`)
           return
         }
         setConfirmDone(true)
-        const warning =
-          (typeof cloneData.scheduleWarning === "string" && cloneData.scheduleWarning) ||
-          (typeof data.scheduleWarning === "string" && data.scheduleWarning) ||
-          null
+        const cloneWarning =
+          typeof cloneData.scheduleWarning === "string" && cloneData.scheduleWarning
+            ? cloneData.scheduleWarning
+            : null
+        const warning = Object.hasOwn(cloneData, "scheduleWarning") ? cloneWarning : patchWarning
         if (warning) {
           toast.warning("项目已创建，但定时任务同步失败", { description: warning })
         } else {
@@ -395,7 +411,12 @@ export function ProjectDialog({
         })
         const data = await readJson(patch)
         if (!patch.ok) {
-          setError(typeof data.error === "string" ? data.error : "保存失败")
+          const err = data && typeof data.error === "string" ? data.error : "保存失败"
+          setError(err)
+          return
+        }
+        if (!data) {
+          setError("保存响应异常，请稍后重试")
           return
         }
         setConfirmDone(true)
@@ -408,7 +429,11 @@ export function ProjectDialog({
       setOpen(false)
       router.refresh()
     } catch {
-      setError("网络异常，请稍后重试")
+      setError(
+        isCreate
+          ? "网络异常：项目可能已创建，请保持弹窗并在网络恢复后重试确认"
+          : "网络异常，请稍后重试",
+      )
     } finally {
       setConfirming(false)
     }

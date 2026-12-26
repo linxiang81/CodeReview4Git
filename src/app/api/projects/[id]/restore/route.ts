@@ -69,13 +69,15 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
     return NextResponse.json({ error: result.message, ok: false }, { status: 400 })
   }
   let scheduleWarning: string | null = null
-  const { SCHEDULE_SYNC_FAILED_WARNING, syncProjectSchedule, toErrorMessage } =
-    await import("@/lib/scheduled-review")
   try {
+    const { syncProjectSchedule } = await import("@/lib/scheduled-review")
     await syncProjectSchedule(projectId)
   } catch (e) {
-    scheduleWarning = SCHEDULE_SYNC_FAILED_WARNING
-    console.error(`[schedule] 恢复项目 ${projectId} 同步定时任务失败:`, toErrorMessage(e))
+    scheduleWarning = "定时任务同步失败，请稍后重试或查看服务器日志"
+    console.error(
+      `[schedule] 恢复项目 ${projectId} 同步定时任务失败:`,
+      e instanceof Error ? e.message : String(e),
+    )
   }
   return NextResponse.json({ ...result, ok: true, scheduleWarning })
 }

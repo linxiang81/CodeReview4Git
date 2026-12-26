@@ -22,8 +22,11 @@ vi.mock("@/lib/auth", () => {
 })
 const syncMock = vi.fn(async (id: number) => Boolean(id))
 vi.mock("@/lib/scheduled-review", () => ({
+  SCHEDULE_SYNC_FAILED_WARNING: "定时任务同步失败，请稍后重试或查看服务器日志",
+  toErrorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   isValidScheduleCron: (expr: string) => /^[\d*/,\- ]+$/.test(expr),
   syncProjectSchedule: (id: number) => syncMock(id),
+  stopProjectSchedule: vi.fn(async () => {}),
 }))
 
 import { PATCH } from "@/app/api/projects/[id]/route"
@@ -146,4 +149,13 @@ it("skips queued auto records when auto review or schedule is disabled/changed",
   expect(res.status).toBe(200)
   const s4row = db.select().from(schema.reviewRecords).all().find((r) => r.id === s4.id)
   expect(s4row).toMatchObject({ status: "skipped", skipReason: "schedule_branch_changed" })
+})
+
+it("returns fixed scheduleWarning when sync fails (no raw error leak)", async () => {
+  syncMock.mockRejectedValueOnce(new Error("boom secret path"))
+  const res = await patch({ scheduleEnabled: true, scheduleCron: "0 2 * * *", scheduleBranch: "main" })
+  expect(res.status).toBe(200)
+  const data = await res.json()
+  expect(data.scheduleWarning).toBe("定时任务同步失败，请稍后重试或查看服务器日志")
+  expect(JSON.stringify(data)).not.toContain("boom")
 })

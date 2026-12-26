@@ -140,14 +140,21 @@ export function listEnabledSystemNotifyConfigs(scope: NotifyScope, db: Db = getD
     .filter((c): c is ResolvedNotifyConfig => c !== null)
 }
 
+/** 在已开启的事务/执行器内全量替换项目通知绑定（空数组 = 不通知） */
+export function replaceProjectNotifyConfigs(
+  projectId: number,
+  configIds: number[],
+  db: Pick<Db, "delete" | "insert">,
+): void {
+  const ids = [...new Set(configIds)]
+  db.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
+  if (ids.length === 0) return
+  db.insert(projectNotifyConfigs).values(ids.map((configId) => ({ projectId, configId }))).run()
+}
+
 /** 全量替换项目绑定的通知配置；空数组 = 不通知 */
 export function setProjectNotifyConfigs(projectId: number, configIds: number[], db: Db = getDb()): void {
-  const ids = [...new Set(configIds)]
-  db.transaction((tx) => {
-    tx.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
-    if (ids.length === 0) return
-    tx.insert(projectNotifyConfigs).values(ids.map((configId) => ({ projectId, configId }))).run()
-  })
+  db.transaction((tx) => replaceProjectNotifyConfigs(projectId, configIds, tx))
 }
 
 /** 全量替换系统位（report/alert）绑定的通知配置；空数组 = 不推送 */

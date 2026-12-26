@@ -2,9 +2,9 @@ import { NextResponse } from "next/server"
 import { and, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
-import { projectNotifyConfigs, projects, reviewRecords } from "@/db/schema"
+import { projects, reviewRecords } from "@/db/schema"
 import { requireAdmin, AuthError, nowIso } from "@/lib/auth"
-import { findMissingConfigIds } from "@/lib/notification-configs"
+import { findMissingConfigIds, replaceProjectNotifyConfigs } from "@/lib/notification-configs"
 import { resolveProjectCreds } from "@/lib/git-connections"
 import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
@@ -193,13 +193,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       if (scheduleEnabled === false) skipQueuedSchedule("schedule_disabled")
       if (branchChanged) skipQueuedSchedule("schedule_branch_changed")
       if (notifyConfigIds !== undefined) {
-        const ids = [...new Set(notifyConfigIds)]
-        tx.delete(projectNotifyConfigs).where(eq(projectNotifyConfigs.projectId, projectId)).run()
-        if (ids.length > 0) {
-          tx.insert(projectNotifyConfigs)
-            .values(ids.map((configId) => ({ projectId, configId })))
-            .run()
-        }
+        replaceProjectNotifyConfigs(projectId, notifyConfigIds, tx)
       }
       return true
     })
