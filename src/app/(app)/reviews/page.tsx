@@ -247,7 +247,7 @@ export default async function ReviewsPage(props: {
                 </TableCell>
                 {me && <TableCell>{r.mainAuthorName ?? "-"}</TableCell>}
                 <TableCell>
-                  <div className="flex flex-col items-start gap-1">
+                  <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                     <Badge variant={statusVariant(r.status)}>{REVIEW_STATUS_LABEL[r.status] ?? r.status}</Badge>
                     {r.status === "queued" && (
                       <span className="text-xs text-muted-foreground">
@@ -256,7 +256,7 @@ export default async function ReviewsPage(props: {
                     )}
                     {r.skipReason && (
                       <span
-                        className="text-xs text-muted-foreground"
+                        className="max-w-[10rem] truncate text-xs text-muted-foreground"
                         title={me ? r.skipReason : maskSiteLlmProvider(r.skipReason)}
                       >
                         {(me ? r.skipReason : maskSiteLlmProvider(r.skipReason)).slice(0, 40)}
@@ -265,7 +265,7 @@ export default async function ReviewsPage(props: {
                     {(r.status === "failed" || r.status === "partial") && r.errorMessage && (
                       <span
                         className={cn(
-                          "max-w-[16rem] truncate text-xs",
+                          "max-w-[10rem] truncate text-xs",
                           r.status === "failed" ? "text-destructive" : "text-muted-foreground",
                         )}
                         title={me ? r.errorMessage : maskSiteLlmProvider(r.errorMessage)}
