@@ -2,9 +2,11 @@ import { eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { systemSettings } from "@/db/schema"
 import type { ReportPeriod } from "@/lib/report-range"
+import { resolveSiteTitle } from "@/lib/site-title"
 
 export const SETTING_KEYS = {
   baseUrl: "BASE_URL",
+  siteTitle: "site_title",
   reviewTimeoutMinutes: "review_timeout_minutes",
   reviewConcurrency: "review_concurrency",
   reviewMaxParallel: "review_max_parallel",
@@ -36,6 +38,11 @@ export function setSetting(key: string, value: string): void {
 
 export function getBaseUrl(): string {
   return getSettingWithDefault(SETTING_KEYS.baseUrl, process.env.BASE_URL || "http://localhost:37031")
+}
+
+/** 浏览器标签页标题中的站点名称；留空恢复默认 CodeReview4Git。 */
+export function getSiteTitle(): string {
+  return resolveSiteTitle(getSetting(SETTING_KEYS.siteTitle))
 }
 
 export function getReviewTimeoutMinutes(): number {

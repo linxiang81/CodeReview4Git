@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod"
 import { requireAdmin, AuthError } from "@/lib/auth"
 import { getDb } from "@/db"
-import { getReportPeriod, getReviewConcurrency, getReviewLanguage, getReviewMaxParallel, getSetting, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, getReviewConcurrency, getReviewLanguage, getReviewMaxParallel, getSetting, getSiteTitle, isAnonymousViewAllowed, setSetting, SETTING_KEYS } from "@/lib/settings"
 import {
   findMissingConfigIds,
   getSystemNotifyConfigIds,
@@ -20,6 +20,7 @@ export async function GET() {
   return NextResponse.json({
     settings: {
       baseUrl: getSetting(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "",
+      siteTitle: getSiteTitle(),
       reviewTimeoutMinutes: getSetting(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
       reviewConcurrency: String(getReviewConcurrency()),
       reviewMaxParallel: String(getReviewMaxParallel()),
@@ -35,6 +36,11 @@ export async function GET() {
 
 const putSchema = z.object({
   baseUrl: z.string().url().optional(),
+  siteTitle: z.string()
+    .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u, "站点标题名称必须为单行文本")
+    .trim()
+    .max(64, "站点标题名称不能超过 64 个字符")
+    .optional(),
   reviewTimeoutMinutes: z.number().int().min(1).max(10080).optional(),
   reviewConcurrency: z.number().int().min(1).max(16).optional(),
   reviewMaxParallel: z.number().int().min(1).max(16).optional(),
@@ -93,6 +99,7 @@ export async function PUT(request: Request) {
     }
   }
   if (d.baseUrl !== undefined) setSetting(SETTING_KEYS.baseUrl, d.baseUrl)
+  if (d.siteTitle !== undefined) setSetting(SETTING_KEYS.siteTitle, d.siteTitle)
   if (d.reviewTimeoutMinutes !== undefined)
     setSetting(SETTING_KEYS.reviewTimeoutMinutes, String(d.reviewTimeoutMinutes))
   if (d.reviewConcurrency !== undefined)

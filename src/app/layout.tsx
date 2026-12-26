@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { getSiteTitle } from "@/lib/settings";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "CodeReview4Git",
-  description: "自托管代码审核平台",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  // better-sqlite3 是同步驱动，必须显式声明请求期渲染，避免标题在构建时固化
+  await connection();
+  return {
+    title: getSiteTitle(),
+    description: "自托管代码审核平台",
+  };
+}
 
 const themeScript = `(function(){try{var m=window.matchMedia('(prefers-color-scheme: dark)');var a=function(){document.documentElement.classList.toggle('dark',m.matches)};a();m.addEventListener('change',a)}catch(e){}})()`;
 

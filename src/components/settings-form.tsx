@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { ANONYMOUS_REVIEW_WINDOW_DAYS } from "@/lib/anonymous-view"
+import { DEFAULT_SITE_TITLE } from "@/lib/site-title"
 import {
   NotifyConfigMultiSelect,
   type NotifyConfigOption,
@@ -22,6 +23,7 @@ import {
 
 type Settings = {
   baseUrl: string
+  siteTitle: string
   reviewTimeoutMinutes: string
   reviewConcurrency: string
   reviewMaxParallel: string
@@ -60,6 +62,7 @@ export function SettingsForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           baseUrl: s.baseUrl,
+          siteTitle: s.siteTitle,
           reviewTimeoutMinutes: Number(s.reviewTimeoutMinutes),
           reviewConcurrency: Number(s.reviewConcurrency),
           reviewMaxParallel: Number(s.reviewMaxParallel),
@@ -74,6 +77,7 @@ export function SettingsForm({
       const data = await res.json()
       setMsg(res.ok ? "已保存" : (data.error ?? "保存失败"))
       if (res.ok) {
+        set("siteTitle", s.siteTitle.trim() || DEFAULT_SITE_TITLE)
         setLanguageEdited(false)
         router.refresh()
       }
@@ -95,6 +99,22 @@ export function SettingsForm({
           <div className="space-y-2">
             <Label htmlFor="s-base">对外地址 BASE_URL（消息链接与 webhook 回调）</Label>
             <Input id="s-base" value={s.baseUrl} onChange={(e) => set("baseUrl", e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="s-site-title">站点标题名称</Label>
+            <Input
+              id="s-site-title"
+              value={s.siteTitle}
+              onChange={(e) => set("siteTitle", e.target.value)}
+              placeholder={DEFAULT_SITE_TITLE}
+              maxLength={64}
+              disabled={loading}
+              aria-describedby="s-site-title-help"
+            />
+            <p id="s-site-title-help" className="text-xs text-muted-foreground">
+              浏览器标签页标题中显示的站点名称，留空恢复默认值 {DEFAULT_SITE_TITLE}。
+              审核详情页显示为「#编号·站点名称」。
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="s-timeout">单次审核超时（分钟）</Label>

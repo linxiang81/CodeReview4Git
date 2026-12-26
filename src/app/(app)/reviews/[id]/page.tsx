@@ -1,11 +1,21 @@
+import type { Metadata } from "next"
 import { eq } from "drizzle-orm"
 import { notFound } from "next/navigation"
 import { getDb } from "@/db"
 import { reviewRecords } from "@/db/schema"
 import { ReviewDetailView } from "@/components/review-detail-view"
 import { getReviewCommitSha, isReviewVisibleToAnonymous, requireReviewViewAccess } from "@/lib/review-detail-access"
+import { getSiteTitle } from "@/lib/settings"
+import { formatReviewTitle } from "@/lib/site-title"
 
 export const dynamic = "force-dynamic"
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params
+  const recordId = Number(id)
+  if (/[^0-9]/.test(id) || !Number.isSafeInteger(recordId) || recordId < 1) return {}
+  return { title: formatReviewTitle(recordId, getSiteTitle()) }
+}
 
 export default async function ReviewDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireReviewViewAccess()

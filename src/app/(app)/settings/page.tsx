@@ -3,7 +3,7 @@ import { asc } from "drizzle-orm"
 import { getDb } from "@/db"
 import { notificationConfigs } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
-import { getReportPeriod, getReviewConcurrency, getReviewLanguage, getReviewMaxParallel, getSetting, isAnonymousViewAllowed, SETTING_KEYS } from "@/lib/settings"
+import { getReportPeriod, getReviewConcurrency, getReviewLanguage, getReviewMaxParallel, getSetting, getSiteTitle, isAnonymousViewAllowed, SETTING_KEYS } from "@/lib/settings"
 import { getSystemNotifyConfigIds } from "@/lib/notification-configs"
 import { SettingsForm } from "@/components/settings-form"
 
@@ -17,6 +17,7 @@ export default async function SettingsPage() {
   const db = getDb()
   const settings = {
     baseUrl: getSetting(SETTING_KEYS.baseUrl) ?? process.env.BASE_URL ?? "http://localhost:37031",
+    siteTitle: getSiteTitle(),
     reviewTimeoutMinutes: getSetting(SETTING_KEYS.reviewTimeoutMinutes) ?? "120",
     reviewConcurrency: String(getReviewConcurrency()),
     reviewMaxParallel: String(getReviewMaxParallel()),
