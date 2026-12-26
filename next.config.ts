@@ -5,7 +5,21 @@ const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-const nextConfig: NextConfig = {
+/** 东八区编译时间 `YYYY-MM-DD HH:mm:ss`（不依赖运行环境时区）。 */
+function formatBuildTimeUtc8(date: Date): string {
+  return new Date(date.getTime() + 8 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+}
+
+const nextConfig = (phase: string): NextConfig => ({
+  // 编译时间只在生产构建（npm run build / next build）时取值；
+  // 开发/调试运行（next dev 等）固定为 "0"。
+  env: {
+    NEXT_PUBLIC_BUILD_TIME:
+      phase === "phase-production-build" ? formatBuildTimeUtc8(new Date()) : "0",
+  },
   // dev server 默认只允许 localhost 访问 dev-only 端点（HMR WS 等）；
   // 非 localhost 主机访问时 WS 被拒 → turbopack dev 不 hydrate → 登录表单退化为原生 GET → 弹回登录页
   allowedDevOrigins,
@@ -37,6 +51,6 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: "/weekly", destination: "/reports", permanent: false }];
   },
-};
+});
 
 export default nextConfig;
