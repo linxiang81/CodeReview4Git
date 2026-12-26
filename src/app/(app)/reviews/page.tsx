@@ -7,12 +7,12 @@ import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
 import { anonymousReviewCutoff } from "@/lib/review-detail-access"
 import { parsePagingParams } from "@/lib/paging"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { LocalTime } from "@/components/local-time"
 import { CommentBreakdown } from "@/components/review-stats"
+import { ReviewStatusBadge } from "@/components/review-status-badge"
 import { Pagination } from "@/components/pagination"
 import { countScopeCommits } from "@/lib/git-scope"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
@@ -30,13 +30,6 @@ import { cn } from "@/lib/utils"
 import { REVIEW_STATUS_LABEL, REVIEW_STATUSES } from "@/lib/review-status"
 
 export const dynamic = "force-dynamic"
-
-function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
-  if (status === "success") return "default"
-  if (status === "failed") return "destructive"
-  if (status === "running") return "outline"
-  return "secondary"
-}
 
 function reviewDuration(startedAt: string | null, finishedAt: string | null): string | null {
   if (!startedAt || !finishedAt) return null
@@ -248,7 +241,7 @@ export default async function ReviewsPage(props: {
                 {me && <TableCell>{r.mainAuthorName ?? "-"}</TableCell>}
                 <TableCell>
                   <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
-                    <Badge variant={statusVariant(r.status)}>{REVIEW_STATUS_LABEL[r.status] ?? r.status}</Badge>
+                    <ReviewStatusBadge status={r.status} />
                     {r.status === "queued" && (
                       <span className="text-xs text-muted-foreground">
                         第 {queuePosition.get(r.id) ?? "-"} 位

@@ -8,7 +8,7 @@ export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {
   queued: "排队中",
   running: "审核中",
   success: "完成",
-  partial: "部分完成",
+  partial: "部分",
   failed: "失败",
   skipped: "跳过",
 }

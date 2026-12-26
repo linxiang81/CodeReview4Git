@@ -9,7 +9,7 @@ import { formatDurationMs, formatReviewBase } from "@/lib/format"
 import { reviewScopeKind } from "@/lib/review-scope"
 import { countLines, existingLineStart } from "@/lib/code-block"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
-import { Badge } from "@/components/ui/badge"
+import { ReviewStatusBadge } from "@/components/review-status-badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Table,
@@ -23,7 +23,7 @@ import { LocalTime } from "@/components/local-time"
 import { StatsSummary } from "@/components/review-stats"
 import { readFile } from "node:fs/promises"
 import { maskSiteLlmProvider, maskSiteLlmProviderDeep } from "@/lib/provider-mask"
-import { isReportUsableStatus, REVIEW_STATUS_LABEL } from "@/lib/review-status"
+import { isReportUsableStatus } from "@/lib/review-status"
 
 function formatTokens(n: number | null): string {
   return n == null ? "-" : n.toLocaleString("zh-CN")
@@ -146,9 +146,7 @@ export async function ReviewDetailView({
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">
         审核记录 #{record.id}
-        <Badge variant="outline" className="ml-3 align-middle">
-          {REVIEW_STATUS_LABEL[record.status] ?? record.status}
-        </Badge>
+        <ReviewStatusBadge status={record.status} className="ml-3 align-middle" />
         {commitHref && (
           // commitHref 指向返回 JSON 的 Route Handler，须用原生 a 标签新开（参考 RefCell），
           // 不能用 next/link 做 SPA 导航（会按 RSC 载荷请求该路径、拿不到 JSON 页面）

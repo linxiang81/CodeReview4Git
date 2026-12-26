@@ -5,10 +5,9 @@ import { getDb } from "@/db"
 import { projects, pushEvents, reviewRecords } from "@/db/schema"
 import { getSessionUser } from "@/lib/auth"
 import { isAnonymousViewAllowed } from "@/lib/settings"
-import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { LocalTime } from "@/components/local-time"
-import { REVIEW_STATUS_LABEL } from "@/lib/review-status"
+import { ReviewStatusBadge } from "@/components/review-status-badge"
 import {
   Table,
   TableBody,
@@ -123,9 +122,7 @@ export default async function DashboardPage() {
                   <TableCell>{r.projectName}</TableCell>
                   <TableCell>{r.branch ?? "-"}</TableCell>
                   <TableCell>
-                    <Badge variant={r.status === "failed" ? "destructive" : r.status === "success" ? "default" : "secondary"}>
-                      {REVIEW_STATUS_LABEL[r.status] ?? r.status}
-                    </Badge>
+                    <ReviewStatusBadge status={r.status} />
                   </TableCell>
                   <TableCell>{r.commentsCount ?? "-"}</TableCell>
                   <TableCell className="text-xs">
