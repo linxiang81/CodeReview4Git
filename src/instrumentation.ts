@@ -8,4 +8,6 @@ export async function register() {
   startWorker()
   const { startCron } = await import("@/lib/cron")
   startCron()
+  const { startProjectSchedules } = await import("@/lib/scheduled-review")
+  await startProjectSchedules()
 }

@@ -69,6 +69,11 @@ it("finds the latest effective review by target commit, matching all trigger typ
     // 其他 skipped 是真实结果，会覆盖
     const empty = review({ triggerType: "push", toRef: sha, status: "skipped", skipReason: "empty_range" })
     expect(findLatestEffectiveReviewForCommit(project.id, sha)?.id).toBe(empty.id)
+    // schedule 记录凭 commit_sha 与 push 互相命中；to_ref 匹配也纳入 schedule
+    const scheduled = review({ triggerType: "schedule", commitSha: sha, toRef: sha, status: "success" })
+    expect(findLatestEffectiveReviewForCommit(project.id, sha)?.id).toBe(scheduled.id)
+    const scheduledByRef = review({ triggerType: "schedule", toRef: sha, status: "running" })
+    expect(findLatestEffectiveReviewForCommit(project.id, sha)?.id).toBe(scheduledByRef.id)
     // 短 SHA / 非完整 SHA 不查
     expect(findLatestEffectiveReviewForCommit(project.id, sha.slice(0, 7))).toBeUndefined()
   } finally {

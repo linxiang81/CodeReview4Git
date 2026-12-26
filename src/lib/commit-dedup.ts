@@ -30,6 +30,80 @@ export function isEffectivelyReviewed(record: {
 }
 
 /**
+ * 列出该项目、该分支上「自动审核来源」的有效成功结果（供定时审核计算增量起点）。
+ *
+ * 只取 status="success" 且 errorMessage 为空的记录；partial/failed/queued/running 不算。
+ * 自动审核来源 = push / schedule 及其 retry 链（不含手动审核，避免手动单提交成功
+ * 把未审的历史提交“跳过”）。按 id 倒序返回目标 SHA（仅完整 SHA）。
+ */
+export function listSuccessfulAutoReviewsForBranch(
+  projectId: number,
+  branch: string,
+): { id: number; sha: string }[] {
+  const db = getDb()
+  const rows = db
+    .select({
+      id: reviewRecords.id,
+      triggerType: reviewRecords.triggerType,
+      retryOfId: reviewRecords.retryOfId,
+      commitSha: reviewRecords.commitSha,
+      toRef: reviewRecords.toRef,
+    })
+    .from(reviewRecords)
+    .where(
+      and(
+        eq(reviewRecords.projectId, projectId),
+        eq(reviewRecords.branch, branch),
+        eq(reviewRecords.status, "success"),
+        isNull(reviewRecords.errorMessage),
+        inArray(reviewRecords.triggerType, ["push", "schedule", "retry"]),
+      ),
+    )
+    .orderBy(desc(reviewRecords.id))
+    .all()
+  if (rows.length === 0) return []
+
+  // retry 链溯源：判断源记录是否自动审核来源
+  const kinds = new Map<number, { triggerType: string; retryOfId: number | null }>()
+  for (const r of db
+    .select({
+      id: reviewRecords.id,
+      triggerType: reviewRecords.triggerType,
+      retryOfId: reviewRecords.retryOfId,
+    })
+    .from(reviewRecords)
+    .where(eq(reviewRecords.projectId, projectId))
+    .all()) {
+    kinds.set(r.id, r)
+  }
+  function isAutoSource(row: typeof rows[number]): boolean {
+    if (row.triggerType === "push" || row.triggerType === "schedule") return true
+    if (row.triggerType !== "retry") return false
+    let cur = row.retryOfId
+    for (let hops = 0; hops < 64 && cur != null; hops++) {
+      const parent = kinds.get(cur)
+      if (!parent) return false
+      if (parent.triggerType === "push" || parent.triggerType === "schedule") return true
+      if (parent.triggerType !== "retry") return false
+      cur = parent.retryOfId
+    }
+    return false
+  }
+
+  const out: { id: number; sha: string }[] = []
+  for (const row of rows) {
+    if (!isAutoSource(row)) continue
+    const sha =
+      normalizeFullCommitSha(row.commitSha) ??
+      (row.triggerType === "push" || row.triggerType === "schedule" || row.triggerType === "retry"
+        ? normalizeFullCommitSha(row.toRef)
+        : null)
+    if (sha) out.push({ id: row.id, sha })
+  }
+  return out
+}
+
+/**
  * 查同一项目内、目标 commit id 相同的最新一条有效审核记录。
  *
  * 目标 commit id 的落库位置（复用现有列，不新增列）：
@@ -51,7 +125,7 @@ export function findLatestEffectiveReviewForCommit(projectId: number, sha: strin
         or(
           sql`${reviewRecords.commitSha} collate nocase = ${normalized}`,
           and(
-            inArray(reviewRecords.triggerType, ["push", "retry"]),
+            inArray(reviewRecords.triggerType, ["push", "retry", "schedule"]),
             sql`${reviewRecords.toRef} collate nocase = ${normalized}`,
           ),
         ),

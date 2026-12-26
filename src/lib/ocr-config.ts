@@ -94,6 +94,19 @@ function applyLanguage(cfg: Record<string, unknown>, language: string | null): v
   if (applied) cfg.language = applied
 }
 
+/**
+ * 把项目级自定义提示词写入本次审核专属 OCR_HOME，返回文件绝对路径（供 --background-file）。
+ * 空/纯空白返回 null；写文件失败抛出，由调用方决定是否阻断审核。
+ */
+export function writeReviewPromptFile(ocrHome: string, prompt: string | null | undefined): string | null {
+  const text = prompt?.trim()
+  if (!text) return null
+  fs.mkdirSync(ocrHome, { recursive: true })
+  const file = path.join(ocrHome, "review-prompt.md")
+  fs.writeFileSync(file, text, "utf8")
+  return path.resolve(file)
+}
+
 export function providerNameFor(llmId: number): string {
   return `site-llm-${llmId}`
 }

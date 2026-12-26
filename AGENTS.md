@@ -56,6 +56,11 @@ docs/p0-findings.md   # 环境实测结论
 
 - **shiki 服务端高亮与双主题**：报告代码块用 shiki 在服务端预渲染（模块级单例 highlighter，常用语言集，未映射扩展名回退 `text`）；`defaultColor: false` 输出 `--shiki-light/--shiki-dark` CSS 变量，`globals.css` 按 `.dark` class 切换配色，行号用 `.line` 伪元素 counter 实现。shiki 默认 oniguruma 引擎运行期才从 `node_modules/shiki/dist/onig.wasm` 加载，`@vercel/nft` 追不到，靠 `next.config.ts` 的 `outputFileTracingIncludes` 显式纳入
 - **shiki 内联底色要靠 `rootStyle: false` 去掉**：`defaultColor: false` 只管 token span 的颜色，`<pre class="shiki">` 仍会输出内联 `style="background-color:#fff;--shiki-light-bg:#fff;..."`，CSS 无法覆盖内联样式，任何外层语义底色都会被它盖掉（表现为"原页有色、这里没色"）。`highlight()` 因此必须传 `rootStyle: false`，底色改由 `.report-code` 容器控制；`--shiki-*-bg` 变量随之无引用，可一并从 CSS 删除
+- **项目定时审核（`src/lib/scheduled-review.ts`）**：
+  - `projects.schedule_enabled/schedule_cron/schedule_branch/review_prompt`；每个项目最多 1 个 node-cron task，`globalThis` Map 防重；启动（`instrumentation`）/项目 PATCH/克隆成功/归档/删除/恢复时同步 task。
+  - **开关语义**：`code_review_enabled` 是自动审核总开关（push + schedule），关闭时定时 task 不注册、worker 跳过、queued 自动审核记录标 skipped；`status`（接收 Webhook 推送）只管 webhook，不影响定时审核；`schedule_enabled` 只控制定时审核。
+  - tick 在项目锁内 fetch，严格解析 `refs/remotes/origin/<branch>` tip；命中 `findLatestEffectiveReviewForCommit` + `isEffectivelyReviewed` 直接跳过（不建 skipped 标记记录）；增量基准只取同项目同分支「自动审核来源（push/schedule 及 retry 链）完整成功且 errorMessage 为空」且是 tip 祖先的提交；无基准时默认分支/无默认分支走单提交模式（`--commit tip`），特性分支取与 `origin/<defaultBranch>` 的 merge-base（等于 tip 则跳过）。插入 `triggerType="schedule"`、`commitSha=tip` 的 queued 记录并复用现有 worker 队列；不写 `push_events`。
+  - 自定义提示词 `projects.review_prompt` 在 worker 写入本次审核专属 `OCR_HOME/review-prompt.md`，通过 OCR `--background-file <绝对路径>` 传入（版本以 Docker 的 `OCR_VERSION=1.14.16` 为准，该参数 1.14.16 已确认支持）；随 OCR_HOME 在 finally 清理。
 - **OCR_LLM_URL**：OpenAI 兼容模式使用 base 形式（`https://host/v1`），无需 `/chat/completions` 后缀。使用者侧的说法已写进 `README.md`「LLM 配置」
 - **每次审核一个独立 OCR_HOME（为将来并行预留）**：OCR 的 `config.json` 与 `sessions` 都在 `$OCR_HOME`（默认 `~/.opencodereview`）。站点每次审核前用 `getOcrHomeDir(recordId)` 在 `DATA_DIR/ocr-home/<recordId>` 建独立目录，把配置写进去（`writeOcrHomeConfig`），spawn 时传 `OCR_HOME`，结束在 `finally` 里整目录删除。
   - **为什么不写全局配置**：全局 config.json 是「读-改-写」共享文件，并行审核会互相覆盖 provider（OCR 在进程启动时才读 config.json，覆盖窗口正好落在启动瞬间）。改成每次一个目录后天然隔离，将来并行不需要再改这一层

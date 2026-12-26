@@ -25,7 +25,7 @@ export function ToggleProjectReviewButton({
       })
       const data = await res.json()
       if (res.ok) {
-        toast.success(next ? "已开启代码审核" : "已关闭代码审核")
+        toast.success(next ? "已开启自动审核" : "已关闭自动审核（push 与定时审核均停止）")
         router.refresh()
       } else {
         toast.error(data.error ?? "操作失败")
@@ -42,8 +42,8 @@ export function ToggleProjectReviewButton({
       checked={enabled}
       disabled={loading}
       onCheckedChange={toggle}
-      aria-label="代码审核开关"
-      title={enabled ? "代码审核已开启，点击关闭" : "代码审核已关闭，点击开启"}
+      aria-label="自动审核开关"
+      title={enabled ? "自动审核已开启（含 push 与定时审核），点击关闭" : "自动审核已关闭（push 与定时审核均不会执行），点击开启"}
     />
   )
 }

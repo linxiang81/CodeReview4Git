@@ -99,8 +99,16 @@ export const projects = sqliteTable("projects", {
   reviewMerge: integer("review_merge", { mode: "boolean" }).notNull().default(false),
   llmConfigId: integer("llm_config_id").references(() => llmConfigs.id),
   status: text("status", { enum: ["active", "disabled"] }).notNull().default("active"),
-  /** 是否开启代码审核（默认开启）。关闭后 webhook/手动/重试均不再发起审核 */
+  /** 自动审核总开关（默认开启）：控制 push 自动审核与定时审核；手动审核/重试不受影响 */
   codeReviewEnabled: integer("code_review_enabled", { mode: "boolean" }).notNull().default(true),
+  /** 是否启用定时审核（项目编辑弹窗第 3 步） */
+  scheduleEnabled: integer("schedule_enabled", { mode: "boolean" }).notNull().default(false),
+  /** 定时审核 cron 表达式（关闭时保留） */
+  scheduleCron: text("schedule_cron"),
+  /** 定时审核分支名（关闭时保留） */
+  scheduleBranch: text("schedule_branch"),
+  /** 项目级自定义提示词，附加到 OCR 审核上下文；空/null = 不附加 */
+  reviewPrompt: text("review_prompt"),
   localPath: text("local_path"),
   createdAt: text("created_at").notNull(),
   /** 非空 = 已归档（删除但保留历史审核记录）；null = 正常项目 */
@@ -111,7 +119,7 @@ export const reviewRecords = sqliteTable("review_records", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   projectId: integer("project_id").notNull().references(() => projects.id),
   triggerType: text("trigger_type", {
-    enum: ["push", "manual_branch", "manual_commit", "retry"],
+    enum: ["push", "manual_branch", "manual_commit", "retry", "schedule"],
   }).notNull(),
   fromRef: text("from_ref"),
   toRef: text("to_ref"),

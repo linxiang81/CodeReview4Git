@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
 import { REVIEW_STATUS_LABEL, REVIEW_STATUSES } from "@/lib/review-status"
+import { formatTriggerType } from "@/lib/review-trigger"
 
 export const dynamic = "force-dynamic"
 
@@ -226,7 +227,7 @@ export default async function ReviewsPage(props: {
               <TableRow key={r.id} className={cn(r.status === "running" && "bg-accent/40")}>
                 <TableCell>{r.id}</TableCell>
                 <TableCell className="font-medium">{r.projectName}</TableCell>
-                <TableCell>{r.triggerType}</TableCell>
+                <TableCell title={r.triggerType}>{formatTriggerType(r.triggerType)}</TableCell>
                 <TableCell className="font-mono text-xs">
                   <div>
                     {r.branch ?? "-"}

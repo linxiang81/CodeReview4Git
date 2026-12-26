@@ -68,5 +68,11 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
   if (!result.ok) {
     return NextResponse.json({ error: result.message, ok: false }, { status: 400 })
   }
+  try {
+    const { syncProjectSchedule } = await import("@/lib/scheduled-review")
+    await syncProjectSchedule(projectId)
+  } catch (e) {
+    console.error(`[schedule] 恢复项目 ${projectId} 同步定时任务失败:`, (e as Error).message)
+  }
   return NextResponse.json({ ...result, ok: true })
 }

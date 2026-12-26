@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import {
   NotifyConfigMultiSelect,
   type NotifyConfigOption,
@@ -44,11 +45,16 @@ export type ProjectDialogProject = {
   connectionEnabled: boolean | null
   llmConfigId: number | null
   status: string
+  codeReviewEnabled?: boolean
+  scheduleEnabled?: boolean
+  scheduleCron?: string | null
+  scheduleBranch?: string | null
+  reviewPrompt?: string | null
 }
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
 
-const STEPS = ["仓库与连接", "审核与 Webhook"]
+const STEPS = ["仓库与连接", "审核与 Webhook", "定时审核"]
 
 function StepIndicator({ current }: { current: number }) {
   return (
@@ -152,6 +158,11 @@ export function ProjectDialog({
 
   // 通知配置多选（空数组 = 不通知）
   const [selectedNotifyIds, setSelectedNotifyIds] = useState<number[]>(notifyConfigIds ?? [])
+  // 第 3 步：定时审核与自定义提示词
+  const [scheduleEnabled, setScheduleEnabled] = useState(project?.scheduleEnabled ?? false)
+  const [scheduleCron, setScheduleCron] = useState(project?.scheduleCron ?? "")
+  const [scheduleBranch, setScheduleBranch] = useState(project?.scheduleBranch ?? "")
+  const [reviewPrompt, setReviewPrompt] = useState(project?.reviewPrompt ?? "")
 
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -213,10 +224,18 @@ export function ProjectDialog({
         setCreatedId(null)
         setLlmConfigId("")
         setSelectedNotifyIds([])
+        setScheduleEnabled(false)
+        setScheduleCron("")
+        setScheduleBranch("")
+        setReviewPrompt("")
       } else {
         setLlmConfigId(project?.llmConfigId ? String(project.llmConfigId) : "")
         setStatus(project?.status ?? "active")
         setSelectedNotifyIds(notifyConfigIds ?? [])
+        setScheduleEnabled(project?.scheduleEnabled ?? false)
+        setScheduleCron(project?.scheduleCron ?? "")
+        setScheduleBranch(project?.scheduleBranch ?? "")
+        setReviewPrompt(project?.reviewPrompt ?? "")
         void loadWebhook(project!.id)
       }
       setOpen(true)
@@ -310,6 +329,12 @@ export function ProjectDialog({
 
   async function confirm() {
     if (!projectId) return
+    if (scheduleEnabled && !scheduleCron.trim()) {
+      return setError("启用定时审核时必须填写 cron 表达式")
+    }
+    if (scheduleEnabled && !scheduleBranch.trim()) {
+      return setError("启用定时审核时必须指定审核分支")
+    }
     setConfirming(true)
     setError(null)
     try {
@@ -321,6 +346,10 @@ export function ProjectDialog({
             llmConfigId: llmConfigId ? Number(llmConfigId) : null,
             notifyConfigIds: selectedNotifyIds,
             status,
+            scheduleEnabled,
+            scheduleCron: scheduleCron.trim() || null,
+            scheduleBranch: scheduleBranch.trim() || null,
+            reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
           }),
         })
         if (!patch.ok) {
@@ -348,6 +377,10 @@ export function ProjectDialog({
             llmConfigId: llmConfigId ? Number(llmConfigId) : null,
             notifyConfigIds: selectedNotifyIds,
             status,
+            scheduleEnabled,
+            scheduleCron: scheduleCron.trim() || null,
+            scheduleBranch: scheduleBranch.trim() || null,
+            reviewPrompt: reviewPrompt.trim() ? reviewPrompt : null,
           }),
         })
         if (!patch.ok) {
@@ -376,7 +409,7 @@ export function ProjectDialog({
           <DialogDescription>
             {isCreate
               ? "第 1 步测试连接通过后即创建项目，克隆在最后确认时执行"
-              : "仓库与连接创建后锁定；LLM、Webhook、通知配置可调整"}
+              : "仓库与连接创建后锁定；LLM、Webhook、通知配置、定时审核可调整"}
           </DialogDescription>
         </DialogHeader>
         <StepIndicator current={step} />
@@ -592,6 +625,67 @@ export function ProjectDialog({
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setStep(1)}>
+                上一步
+              </Button>
+              <Button onClick={() => setStep(3)}>下一步</Button>
+            </DialogFooter>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="space-y-3">
+            <div className="flex h-9 items-center justify-between">
+              <Label htmlFor="pd-schedule-enabled">启用定时审核</Label>
+              <Switch
+                id="pd-schedule-enabled"
+                checked={scheduleEnabled}
+                onCheckedChange={setScheduleEnabled}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pd-schedule-cron">Cron 表达式</Label>
+                <Input
+                  id="pd-schedule-cron"
+                  value={scheduleCron}
+                  onChange={(e) => setScheduleCron(e.target.value)}
+                  placeholder="0 2 * * *"
+                  className="font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pd-schedule-branch">审核分支名称</Label>
+                <Input
+                  id="pd-schedule-branch"
+                  value={scheduleBranch}
+                  onChange={(e) => setScheduleBranch(e.target.value)}
+                  placeholder="main"
+                  className="font-mono text-xs"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Cron 使用服务器本地时区（如每天 02:00 为 <code>0 2 * * *</code>）；未启用时已填写的配置会保留。
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="pd-review-prompt">自定义提示词</Label>
+              <Textarea
+                id="pd-review-prompt"
+                rows={5}
+                value={reviewPrompt}
+                onChange={(e) => setReviewPrompt(e.target.value)}
+                placeholder="例如：重点关注并发安全、错误处理与接口兼容性……"
+              />
+              <p className="text-xs text-muted-foreground">
+                附加在 OCR 审核上下文基础上，对该项目的所有审核生效；留空表示不附加。
+              </p>
+            </div>
+            <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
+              定时审核同时受项目列表「自动审核」开关约束；「接收 Webhook 推送」关闭不影响定时审核。
+              关闭定时审核后定时任务停止，已排队未执行的定时审核会被跳过。
+            </p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setStep(2)}>
                 上一步
               </Button>
               <Button onClick={confirm} disabled={confirming}>

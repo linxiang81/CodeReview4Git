@@ -7,6 +7,7 @@ import { parseCommitLogSnapshot, commitDisplayParts, type CommitEntry } from "@/
 import { resolveCommitLinkTarget, commitBrowseUrl } from "@/lib/commit-links"
 import { formatDurationMs, formatReviewBase } from "@/lib/format"
 import { reviewScopeKind } from "@/lib/review-scope"
+import { formatTriggerType } from "@/lib/review-trigger"
 import { countLines, existingLineStart } from "@/lib/code-block"
 import { ReportComments, type RenderedGroup } from "@/components/report-comments"
 import { ReviewStatusBadge } from "@/components/review-status-badge"
@@ -168,7 +169,7 @@ export async function ReviewDetailView({
               </TableRow>
               <TableRow>
                 <TableHead>触发方式</TableHead>
-                <TableCell>{record.triggerType}</TableCell>
+                <TableCell title={record.triggerType}>{formatTriggerType(record.triggerType)}</TableCell>
               </TableRow>
               <TableRow>
                 <TableHead>分支</TableHead>

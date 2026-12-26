@@ -39,7 +39,7 @@ const optionalCommitShaSchema = z
  * 以连字符开头的值会被 CLI 当成选项（参数混淆）。空白/控制字符、`..`、
  * `~^:?*[` 也不是合法 ref 的一部分。
  */
-const branchNameSchema = z
+export const branchNameSchema = z
   .string()
   .trim()
   .min(1)

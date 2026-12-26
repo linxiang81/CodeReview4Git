@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm"
 import { getDb } from "@/db"
 import { llmConfigs, projects, reviewRecords } from "@/db/schema"
 import { nowIso } from "@/lib/auth"
-import { writeOcrHomeConfig, providerNameFor } from "@/lib/ocr-config"
+import { writeOcrHomeConfig, writeReviewPromptFile, providerNameFor } from "@/lib/ocr-config"
 import {
   buildExtraHeadersEnv,
   buildSessionHeaderValue,
@@ -198,11 +198,26 @@ async function processRecord(recordId: number): Promise<boolean> {
     markFailed(recordId, "项目已删除")
     return false
   }
-  // 开关只控制自动审核（push 触发）；手动审核与重试照常执行
-  if (record.triggerType === "push" && !project.codeReviewEnabled) {
-    // 开关关闭后不再自动审核：已排队的 push 记录直接跳过（不发送通知）
+  // 自动审核总开关控制 push 与 schedule；手动审核与重试照常执行
+  if ((record.triggerType === "push" || record.triggerType === "schedule") && !project.codeReviewEnabled) {
+    // 开关关闭后不再自动审核：已排队的自动审核记录直接跳过（不发送通知）
     db.update(reviewRecords)
       .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return false
+  }
+  // 定时审核还被自身开关与分支配置约束（关闭/改分支后旧排队记录应跳过）
+  if (record.triggerType === "schedule" && !project.scheduleEnabled) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return false
+  }
+  if (record.triggerType === "schedule" && record.branch !== project.scheduleBranch?.trim()) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
       .where(eq(reviewRecords.id, recordId))
       .run()
     return false
@@ -227,13 +242,19 @@ async function processRecord(recordId: number): Promise<boolean> {
 }
 
 async function notifyIfDone(recordId: number) {
-  // 因开关关闭而跳过的记录不发通知（其余 skipped 保持原有行为）
+  // 因开关关闭/配置变更而跳过的记录不发通知（其余 skipped 保持原有行为）
   const skipped = getDb()
     .select({ skipReason: reviewRecords.skipReason })
     .from(reviewRecords)
     .where(eq(reviewRecords.id, recordId))
     .get()
-  if (skipped?.skipReason === "code_review_disabled") return
+  if (
+    skipped?.skipReason === "code_review_disabled" ||
+    skipped?.skipReason === "schedule_disabled" ||
+    skipped?.skipReason === "schedule_branch_changed"
+  ) {
+    return
+  }
   try {
     const { sendReviewNotification } = await import("@/lib/notify")
     const results = await sendReviewNotification(recordId)
@@ -477,17 +498,35 @@ async function runReview(
     return
   }
 
-  // 真正启动 OCR 前再查一次开关（仅 push 自动审核）：
+  // 真正启动 OCR 前再查一次开关（push/schedule 自动审核）：
   // 审核准备期间（git fetch 等）可能已被关闭；手动审核/重试不受影响
-  const gate =
-    record.triggerType === "push"
-      ? db
-          .select({ codeReviewEnabled: projects.codeReviewEnabled })
-          .from(projects)
-          .where(eq(projects.id, project.id))
-          .get()
-      : null
-  if (record.triggerType === "push" && !gate?.codeReviewEnabled) {
+  const autoTrigger = record.triggerType === "push" || record.triggerType === "schedule"
+  const gate = autoTrigger
+    ? db
+        .select({
+          codeReviewEnabled: projects.codeReviewEnabled,
+          scheduleEnabled: projects.scheduleEnabled,
+          scheduleBranch: projects.scheduleBranch,
+        })
+        .from(projects)
+        .where(eq(projects.id, project.id))
+        .get()
+    : null
+  if (record.triggerType === "schedule" && gate && !gate.scheduleEnabled) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return
+  }
+  if (record.triggerType === "schedule" && gate && gate.scheduleBranch?.trim() !== record.branch) {
+    db.update(reviewRecords)
+      .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
+      .where(eq(reviewRecords.id, recordId))
+      .run()
+    return
+  }
+  if (autoTrigger && !gate?.codeReviewEnabled) {
     db.update(reviewRecords)
       .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
       .where(eq(reviewRecords.id, recordId))
@@ -583,6 +622,15 @@ async function runReview(
       writeOcrHomeConfig(ocrHome, llmRow, language)
     } catch (e) {
       markFailed(recordId, `写入 OCR 配置失败: ${(e as Error).message}`)
+      return
+    }
+    // 项目级自定义提示词：写进本次审核专属 OCR_HOME，随后用 --background-file
+    // 传入（避免 Windows shell:true 下多行/特殊字符的参数转义问题）
+    try {
+      const promptFile = writeReviewPromptFile(ocrHome, project.reviewPrompt)
+      if (promptFile) args.push("--background-file", promptFile)
+    } catch (e) {
+      markFailed(recordId, `写入自定义提示词失败: ${(e as Error).message}`)
       return
     }
 

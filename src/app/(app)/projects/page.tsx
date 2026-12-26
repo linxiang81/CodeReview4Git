@@ -22,6 +22,7 @@ import { ToggleProjectReviewButton } from "@/components/toggle-project-review-bu
 import { RestoreProjectDialog } from "@/components/restore-project-dialog"
 import { Pagination } from "@/components/pagination"
 import { cn } from "@/lib/utils"
+import { Clock } from "lucide-react"
 
 export const dynamic = "force-dynamic"
 
@@ -63,6 +64,10 @@ export default async function ProjectsPage(props: {
       archivedConnectionName: projects.archivedConnectionName,
       status: projects.status,
       codeReviewEnabled: projects.codeReviewEnabled,
+      scheduleEnabled: projects.scheduleEnabled,
+      scheduleCron: projects.scheduleCron,
+      scheduleBranch: projects.scheduleBranch,
+      reviewPrompt: projects.reviewPrompt,
       localPath: projects.localPath,
       llmConfigId: projects.llmConfigId,
       webhookPlatformId: projects.webhookPlatformId,
@@ -209,8 +214,27 @@ export default async function ProjectsPage(props: {
               <TableRow key={p.id}>
                 <TableCell>{p.id}</TableCell>
                 <TableCell className="font-medium">
-                  {p.name}
-                  <div className="text-xs text-muted-foreground">{p.slug}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{p.name}</span>
+                    {!p.deletedAt && p.scheduleEnabled && (
+                      <Badge
+                        variant={p.codeReviewEnabled ? "default" : "outline"}
+                        className="gap-1"
+                        title={`定时审核：${p.scheduleCron ?? "-"}（${p.scheduleBranch ?? "-"}）${
+                          p.codeReviewEnabled ? "" : "；自动审核已关闭，定时任务暂停"
+                        }`}
+                      >
+                        <Clock className="size-3" />
+                        {p.codeReviewEnabled ? "定时审核" : "定时审核（已暂停）"}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {p.slug}
+                    {!p.deletedAt && p.scheduleEnabled && p.scheduleCron && (
+                      <span className="ml-2 font-mono">{p.scheduleCron} · {p.scheduleBranch}</span>
+                    )}
+                  </div>
                 </TableCell>
                 <TableCell className="max-w-xs truncate font-mono text-xs" title={p.gitUrl}>
                   {p.gitUrl}

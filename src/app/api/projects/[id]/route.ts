@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 import { getDb } from "@/db"
 import { projects, reviewRecords } from "@/db/schema"
@@ -10,6 +10,8 @@ import { testConnection, fetchProject, runGit, cloneProject } from "@/lib/git"
 import { getReposDir } from "@/lib/data-dir"
 import { ARCHIVED_PROJECT_MESSAGE } from "@/lib/project-deletion"
 import { PROJECT_BUSY_MESSAGE, ProjectBusyError, withProjectLock } from "@/lib/project-lock"
+import { branchNameSchema } from "@/lib/manual-review-schema"
+import { isValidScheduleCron, syncProjectSchedule } from "@/lib/scheduled-review"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -37,8 +39,14 @@ const patchSchema = z.object({
   // 通知配置多选；空数组 = 不通知
   notifyConfigIds: z.array(z.number().int().positive()).max(20).optional(),
   status: z.enum(["active", "disabled"]).optional(),
-  // 代码审核总开关（默认开启）；关闭后 webhook / 手动审核 / 重试均不再发起审核
+  // 自动审核总开关（默认开启）；关闭后 push 与定时自动审核都不再发起，手动审核 / 重试不受影响
   codeReviewEnabled: z.boolean().optional(),
+  // 定时审核配置（项目编辑弹窗第 3 步）
+  scheduleEnabled: z.boolean().optional(),
+  scheduleCron: z.string().max(120).optional().nullable(),
+  scheduleBranch: z.string().max(128).optional().nullable(),
+  // 项目级自定义提示词
+  reviewPrompt: z.string().max(4000).optional().nullable(),
 })
 
 export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[id]">) {
@@ -76,7 +84,18 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       { status: 400 },
     )
   }
-  const { name, defaultBranch, llmConfigId, notifyConfigIds, status, codeReviewEnabled } = parsed.data
+  const {
+    name,
+    defaultBranch,
+    llmConfigId,
+    notifyConfigIds,
+    status,
+    codeReviewEnabled,
+    scheduleEnabled,
+    scheduleCron,
+    scheduleBranch,
+    reviewPrompt,
+  } = parsed.data
   if (notifyConfigIds !== undefined) {
     const missing = findMissingConfigIds(notifyConfigIds, db)
     if (missing.length > 0) {
@@ -86,19 +105,55 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
       )
     }
   }
+  // 定时配置合并校验：单字段更新也按合并后的最终状态校验
+  const nextCron =
+    scheduleCron === undefined ? (project.scheduleCron?.trim() || null) : (scheduleCron?.trim() || null)
+  const nextBranch =
+    scheduleBranch === undefined ? (project.scheduleBranch?.trim() || null) : (scheduleBranch?.trim() || null)
+  const nextScheduleEnabled = scheduleEnabled ?? project.scheduleEnabled
+  if (nextCron && !isValidScheduleCron(nextCron)) {
+    return NextResponse.json({ error: `cron 表达式无效: ${nextCron}` }, { status: 400 })
+  }
+  if (nextBranch) {
+    const b = branchNameSchema.safeParse(nextBranch)
+    if (!b.success) {
+      return NextResponse.json(
+        { error: `审核分支名无效: ${b.error.issues.map((i) => i.message).join("; ")}` },
+        { status: 400 },
+      )
+    }
+  }
+  if (nextScheduleEnabled) {
+    if (!nextCron) return NextResponse.json({ error: "启用定时审核时必须填写 cron 表达式" }, { status: 400 })
+    if (!nextBranch) return NextResponse.json({ error: "启用定时审核时必须指定审核分支" }, { status: 400 })
+  }
+  const nextReviewPrompt =
+    reviewPrompt === undefined ? undefined : (reviewPrompt?.trim() ? reviewPrompt : null)
+
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
   if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
   if (codeReviewEnabled !== undefined) updates.codeReviewEnabled = codeReviewEnabled
-  if (Object.keys(updates).length > 0 || codeReviewEnabled === false) {
+  if (scheduleEnabled !== undefined) updates.scheduleEnabled = scheduleEnabled
+  if (scheduleCron !== undefined) updates.scheduleCron = nextCron
+  if (scheduleBranch !== undefined) updates.scheduleBranch = nextBranch
+  if (reviewPrompt !== undefined) updates.reviewPrompt = nextReviewPrompt
+  const branchChanged =
+    scheduleBranch !== undefined && (project.scheduleBranch?.trim() || null) !== nextBranch
+  if (
+    Object.keys(updates).length > 0 ||
+    codeReviewEnabled === false ||
+    scheduleEnabled === false ||
+    branchChanged
+  ) {
     db.transaction((tx) => {
       if (Object.keys(updates).length > 0) {
         tx.update(projects).set(updates).where(eq(projects.id, projectId)).run()
       }
       if (codeReviewEnabled === false) {
-        // 仅跳过「自动审核（push 触发）」的排队记录；
+        // 自动审核总开关关闭：push 与定时审核的排队记录都跳过；
         // 手动审核与重试（manual_* / retry）不受此开关影响，继续执行
         tx.update(reviewRecords)
           .set({ status: "skipped", skipReason: "code_review_disabled", finishedAt: nowIso() })
@@ -106,12 +161,49 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
             and(
               eq(reviewRecords.projectId, projectId),
               eq(reviewRecords.status, "queued"),
-              eq(reviewRecords.triggerType, "push"),
+              inArray(reviewRecords.triggerType, ["push", "schedule"]),
+            ),
+          )
+          .run()
+      }
+      if (scheduleEnabled === false) {
+        tx.update(reviewRecords)
+          .set({ status: "skipped", skipReason: "schedule_disabled", finishedAt: nowIso() })
+          .where(
+            and(
+              eq(reviewRecords.projectId, projectId),
+              eq(reviewRecords.status, "queued"),
+              eq(reviewRecords.triggerType, "schedule"),
+            ),
+          )
+          .run()
+      }
+      if (branchChanged) {
+        tx.update(reviewRecords)
+          .set({ status: "skipped", skipReason: "schedule_branch_changed", finishedAt: nowIso() })
+          .where(
+            and(
+              eq(reviewRecords.projectId, projectId),
+              eq(reviewRecords.status, "queued"),
+              eq(reviewRecords.triggerType, "schedule"),
             ),
           )
           .run()
       }
     })
+  }
+  // 保存后同步定时调度（仅当本次改动了与调度相关的字段时；status 变化不影响调度结果）
+  if (
+    scheduleEnabled !== undefined ||
+    scheduleCron !== undefined ||
+    scheduleBranch !== undefined ||
+    codeReviewEnabled !== undefined
+  ) {
+    try {
+      await syncProjectSchedule(projectId)
+    } catch (e) {
+      console.error(`[schedule] 项目 ${projectId} 同步定时任务失败:`, (e as Error).message)
+    }
   }
   if (notifyConfigIds !== undefined) {
     setProjectNotifyConfigs(projectId, notifyConfigIds, db)
@@ -144,6 +236,12 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
         } catch (e) {
           hookWarning = (e as Error).message
         }
+        try {
+          const { stopProjectSchedule } = await import("@/lib/scheduled-review")
+          await stopProjectSchedule(projectId)
+        } catch (e) {
+          console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, (e as Error).message)
+        }
         const { purgeProject } = await import("@/lib/project-deletion")
         const result = purgeProject(projectId, db)
         if (project.localPath) {
@@ -167,6 +265,12 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/projects/
     result = await archiveProject(projectId, db)
   } catch (e) {
     return busyResponse(e)
+  }
+  try {
+    const { stopProjectSchedule } = await import("@/lib/scheduled-review")
+    await stopProjectSchedule(projectId)
+  } catch (e) {
+    console.error(`[schedule] 停止项目 ${projectId} 定时任务失败:`, (e as Error).message)
   }
   return NextResponse.json({
     ok: true,
@@ -244,6 +348,11 @@ export async function POST(request: Request, ctx: RouteContext<"/api/projects/[i
       )
       if (result.ok) {
         db.update(projects).set({ localPath: destPath }).where(eq(projects.id, projectId)).run()
+        try {
+          await syncProjectSchedule(projectId)
+        } catch {
+          // 同步失败不影响克隆结果，后续 PATCH/重启会再同步
+        }
       }
       return NextResponse.json(result)
     } catch (e) {
