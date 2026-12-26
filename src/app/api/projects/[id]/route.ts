@@ -136,7 +136,21 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/projects/[
 
   const updates: Record<string, unknown> = {}
   if (name !== undefined) updates.name = name
-  if (defaultBranch !== undefined) updates.defaultBranch = defaultBranch?.trim() || null
+  if (defaultBranch !== undefined) {
+    const trimmedDefault = defaultBranch?.trim() || null
+    if (trimmedDefault) {
+      const b = branchNameSchema.safeParse(trimmedDefault)
+      if (!b.success) {
+        return NextResponse.json(
+          { error: `默认分支名无效: ${b.error.issues.map((i) => i.message).join("; ")}` },
+          { status: 400 },
+        )
+      }
+      updates.defaultBranch = b.data
+    } else {
+      updates.defaultBranch = null
+    }
+  }
   if (llmConfigId !== undefined) updates.llmConfigId = llmConfigId
   if (status !== undefined) updates.status = status
   if (codeReviewEnabled !== undefined) updates.codeReviewEnabled = codeReviewEnabled
