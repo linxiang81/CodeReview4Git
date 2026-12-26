@@ -1,4 +1,6 @@
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import type { NextConfig } from "next";
+import { BUILD_TIME_FALLBACK } from "./src/lib/version";
 
 const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
   .split(",")
@@ -15,10 +17,11 @@ function formatBuildTimeUtc8(date: Date): string {
 
 const nextConfig = (phase: string): NextConfig => ({
   // 编译时间只在生产构建（npm run build / next build）时取值；
-  // 开发/调试运行（next dev 等）固定为 "0"。
+  // 开发/调试运行（next dev 等）使用与 version.ts 共用的回退值 "0"。
+  // Next 会把该值在构建期内联进产物，运行期不再依赖 phase 分支。
   env: {
     NEXT_PUBLIC_BUILD_TIME:
-      phase === "phase-production-build" ? formatBuildTimeUtc8(new Date()) : "0",
+      phase === PHASE_PRODUCTION_BUILD ? formatBuildTimeUtc8(new Date()) : BUILD_TIME_FALLBACK,
   },
   // dev server 默认只允许 localhost 访问 dev-only 端点（HMR WS 等）；
   // 非 localhost 主机访问时 WS 被拒 → turbopack dev 不 hydrate → 登录表单退化为原生 GET → 弹回登录页
